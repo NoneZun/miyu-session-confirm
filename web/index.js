@@ -1312,8 +1312,8 @@ function openAsk(ctx, live, opts) {
       loading: true,
       loaded: false,
       touched: false,
-      // 默认开；删项目退化出来的框默认关（那里本来就没有可写库）
-      review: opts.project !== true,
+      // 默认关：要回顾得自己把开关打开，打开后才出现知识库选择
+      review: false,
       // 清单回来一个能写的库都没有（或读不出来）：开关禁用、默认关，旁边写一句为什么
       reviewLocked: false,
       listFailed: false,
