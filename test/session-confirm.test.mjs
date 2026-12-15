@@ -1338,8 +1338,12 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
         },
       });
       await mod.restoreBrowserTrashItem(restoreCtx, items[0].id);
+      const openCall = restoreCtx._coreCalls.find((c) => c.op === 'blob.open');
+      assert.ok(typeof openCall?.payload?.name === 'string' && openCall.payload.name.endsWith('.zip'));
+      assert.equal(openCall?.payload?.size, zipBytes.length);
       assert.ok(uploadedChunks.length >= 1, '应通过 blob.write 上传 base64 分块');
       assert.equal(uploadedChunks[0].upload, 'up-1');
+      assert.equal(uploadedChunks[0].offset, 0);
       assert.equal(Buffer.from(uploadedChunks[0].data, 'base64').length, zipBytes.length);
       assert.ok(
         restoreCtx._coreCalls.some((c) => c.op === 'session.import' && c.payload?.blob === 'blob-zip-1'),

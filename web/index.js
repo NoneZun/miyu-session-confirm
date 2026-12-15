@@ -3961,14 +3961,15 @@ async function restoreBrowserTrashItem(ctx, id) {
   if (!item?.zip) throw new Error('missing_archive');
   const bytes = item.zip instanceof Uint8Array ? item.zip : new Uint8Array(item.zip);
   const timeout = rpcTimeoutMs(ctx, BLOB_PUT_TIMEOUT_MS);
+  const fileName = `${String(item.title || id).replace(/[/\\:*?"<>|]/g, '_')}.zip`;
 
-  const openRes = await callCore(ctx, 'blob.open', { mime: 'application/zip', size: bytes.byteLength }, timeout);
+  const openRes = await callCore(ctx, 'blob.open', { name: fileName, size: bytes.byteLength }, timeout);
   const uploadId = openRes?.upload ?? openRes?.id ?? openRes?.handle ?? openRes?.blob;
   if (!uploadId) throw new Error('blob_open_failed');
 
   for (let offset = 0; offset < bytes.length; offset += TRASH_CHUNK_BYTES) {
     const chunk = bytesToBase64(bytes.subarray(offset, offset + TRASH_CHUNK_BYTES));
-    await callCore(ctx, 'blob.write', { upload: uploadId, data: chunk }, timeout);
+    await callCore(ctx, 'blob.write', { upload: uploadId, offset, data: chunk }, timeout);
   }
 
   const closeRes = await callCore(ctx, 'blob.close', { upload: uploadId }, timeout);
