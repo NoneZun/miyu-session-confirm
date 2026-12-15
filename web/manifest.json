@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.4.11",
+  "version": "0.4.12",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -68,8 +68,8 @@
       }
     },
     "trash_mode": {
-      "type": "enum",
-      "values": ["browser", "service"],
+      "type": "choice",
+      "choices": ["browser", "service"],
       "default": "browser",
       "applies": "live",
       "name": {
@@ -84,7 +84,7 @@
       }
     },
     "trash_service_url": {
-      "type": "string",
+      "type": "text",
       "default": "http://127.0.0.1:18731",
       "applies": "live",
       "advanced": true,
@@ -100,7 +100,7 @@
       }
     },
     "trash_service_token": {
-      "type": "string",
+      "type": "text",
       "default": "",
       "applies": "live",
       "advanced": true,
@@ -116,7 +116,8 @@
       }
     },
     "trash_max_items": {
-      "type": "integer",
+      "type": "number",
+      "integer": true,
       "default": 20,
       "min": 1,
       "max": 200,

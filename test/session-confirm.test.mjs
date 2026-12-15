@@ -1222,14 +1222,15 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
   });
 
   it('manifest.json 包含 4 个回收站设置项且默认值与范围符合规范', () => {
-    assert.equal(manifest.settings.trash_mode.type, 'enum');
-    assert.deepEqual(manifest.settings.trash_mode.values, ['browser', 'service']);
+    assert.equal(manifest.settings.trash_mode.type, 'choice');
+    assert.deepEqual(manifest.settings.trash_mode.choices, ['browser', 'service']);
     assert.equal(manifest.settings.trash_mode.default, 'browser');
-    assert.equal(manifest.settings.trash_service_url.type, 'string');
+    assert.equal(manifest.settings.trash_service_url.type, 'text');
     assert.equal(manifest.settings.trash_service_url.default, 'http://127.0.0.1:18731');
-    assert.equal(manifest.settings.trash_service_token.type, 'string');
+    assert.equal(manifest.settings.trash_service_token.type, 'text');
     assert.equal(manifest.settings.trash_service_token.default, '');
-    assert.equal(manifest.settings.trash_max_items.type, 'integer');
+    assert.equal(manifest.settings.trash_max_items.type, 'number');
+    assert.equal(manifest.settings.trash_max_items.integer, true);
     assert.equal(manifest.settings.trash_max_items.default, 20);
     assert.equal(manifest.settings.trash_max_items.min, 1);
     assert.equal(manifest.settings.trash_max_items.max, 200);
