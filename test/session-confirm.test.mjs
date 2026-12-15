@@ -1461,6 +1461,8 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
       await flush(20);
       assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('无法连接到回收站服务'));
       assert.equal(document.body.querySelector('.sc-trash-cmd').textContent, 'node ~/.miyu/opt/session-confirm/bridge/trash-bridge.mjs');
+      assert.ok(document.body.querySelector('.sc-trash-stop-hint').textContent.includes('Ctrl+C'));
+      assert.equal(document.body.querySelector('.sc-trash-empty'), null, '服务模式出错时不应显示回收站为空');
 
       // 点击一键切回浏览器模式
       setupMockIndexedDb();

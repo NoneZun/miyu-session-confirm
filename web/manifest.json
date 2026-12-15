@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.4.14",
+  "version": "0.4.15",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -288,6 +288,7 @@
         "service_unreachable": "无法连接到回收站服务（{url}）。请先启动桥接服务：",
         "service_csp_blocked": "Miyu 网页端安全策略（CSP connect-src 'self'）限制了跨端口请求（{url}）。请先启动桥接服务，再点击下方按钮在新标签页打开独立管理页：",
         "open_bridge_page": "打开独立管理页",
+        "service_stop_hint": "如需关闭桥接服务，在对应终端按 Ctrl+C 即可。",
         "service_unauthorized": "回收站服务鉴权失败（HTTP 401）。请检查设置中的 Token 是否与服务端一致。",
         "service_error": "回收站服务返回错误（{why}）。",
         "browser_unsupported": "当前浏览器环境不支持 IndexedDB。",
@@ -465,6 +466,7 @@
         "service_unreachable": "Could not reach trash service ({url}). Start the bridge service first:",
         "service_csp_blocked": "Miyu WebUI CSP (connect-src 'self') blocks cross-origin requests to {url}. Start the bridge service, then open its standalone page in a new tab:",
         "open_bridge_page": "Open standalone page",
+        "service_stop_hint": "To stop the bridge service, press Ctrl+C in its terminal.",
         "service_unauthorized": "Trash service authentication failed (HTTP 401). Check that the token in settings matches the server.",
         "service_error": "Trash service error ({why}).",
         "browser_unsupported": "IndexedDB is not available in this browser environment.",
@@ -642,6 +644,7 @@
         "service_unreachable": "ゴミ箱サービス（{url}）に接続できません。先にブリッジサービスを起動してください：",
         "service_csp_blocked": "Miyu WebUI のセキュリティポリシー（CSP connect-src 'self'）により別ポート（{url}）への通信が制限されています。ブリッジサービスを起動したうえで独立管理ページを開いてください：",
         "open_bridge_page": "独立管理ページを開く",
+        "service_stop_hint": "ブリッジサービスを終了するには、起動中のターミナルで Ctrl+C を押してください。",
         "service_unauthorized": "ゴミ箱サービスの認証に失敗しました（HTTP 401）。設定のトークンがサーバーと一致しているか確認してください。",
         "service_error": "ゴミ箱サービスでエラーが発生しました（{why}）。",
         "browser_unsupported": "このブラウザ環境では IndexedDB が利用できません。",

@@ -4096,6 +4096,7 @@ function openTrash(ctx, live) {
   let items = [];
   let loading = false;
   let busy = false;
+  let hasServiceError = false;
 
   const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const layer = document.createElement('div');
@@ -4166,7 +4167,7 @@ function openTrash(ctx, live) {
     statusBox.hidden = true;
   };
 
-  /** @param {string} msg @param {boolean} [isError] @param {{cmd?: string, openUrl?: string, offerBrowserSwitch?: boolean}} [opts] */
+  /** @param {string} msg @param {boolean} [isError] @param {{cmd?: string, stopHint?: string, openUrl?: string, offerBrowserSwitch?: boolean}} [opts] */
   const showStatus = (msg, isError = false, opts = {}) => {
     clearChildren(statusBox);
     const alert = document.createElement('div');
@@ -4180,6 +4181,12 @@ function openTrash(ctx, live) {
       code.className = 'sc-trash-cmd';
       code.textContent = opts.cmd;
       alert.append(code);
+    }
+    if (opts.stopHint) {
+      const hint = document.createElement('p');
+      hint.className = isError ? 'sc-note sc-error sc-trash-stop-hint' : 'sc-note sc-trash-stop-hint';
+      hint.textContent = opts.stopHint;
+      alert.append(hint);
     }
     if (opts.openUrl || opts.offerBrowserSwitch) {
       const row = document.createElement('div');
@@ -4226,6 +4233,7 @@ function openTrash(ctx, live) {
       return;
     }
     if (!items.length) {
+      if (mode === 'service' && hasServiceError) return;
       const p = document.createElement('p');
       p.className = 'sc-note sc-trash-empty';
       p.textContent = ctx.text('trash.empty');
@@ -4278,6 +4286,7 @@ function openTrash(ctx, live) {
 
   /** @param {any} err */
   const showServiceError = (err) => {
+    hasServiceError = true;
     if (err?.kind === 'unauthorized') {
       showStatus(ctx.text('trash.service_unauthorized'), true, { offerBrowserSwitch: true });
     } else if (err?.kind === 'network') {
@@ -4286,6 +4295,7 @@ function openTrash(ctx, live) {
       showStatus(ctx.text(cross ? 'trash.service_csp_blocked' : 'trash.service_unreachable', { url }), true, {
         openUrl: cross ? url : undefined,
         cmd: TRASH_BRIDGE_CMD,
+        stopHint: ctx.text('trash.service_stop_hint'),
         offerBrowserSwitch: true,
       });
     } else {
@@ -4298,6 +4308,7 @@ function openTrash(ctx, live) {
   const loadList = async (keepStatus = false) => {
     if (closed || live.closed) return;
     loading = true;
+    hasServiceError = false;
     if (!keepStatus) clearStatus();
     renderList();
     try {
