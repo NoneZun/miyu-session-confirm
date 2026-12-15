@@ -76,6 +76,13 @@ describe('trash-bridge HTTP API', () => {
       assert.equal(preflight.status, 204);
       assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
 
+      // 内置独立管理页在启用 Token 鉴权时仍可直接打开（浏览器导航不带 Authorization 头）
+      const uiRes = await fetch(`${srv.baseUrl}/`);
+      assert.equal(uiRes.status, 200);
+      assert.match(uiRes.headers.get('content-type') || '', /text\/html/);
+      const html = await uiRes.text();
+      assert.match(html, /Miyu 会话回收站/);
+
       const unauth = await fetch(`${srv.baseUrl}/health`);
       assert.equal(unauth.status, 401);
 

@@ -1455,12 +1455,12 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
       const switchBackBtn = document.body.querySelector('.sc-trash-alert').querySelector('button');
       assert.ok(switchBackBtn, '401 时应提供一键切回浏览器回收站按钮');
 
-      // 断连提示包含 node bridge/trash-bridge.mjs 指引
+      // 断连提示包含完整启动命令指引
       scenario = 'disconnect';
       refreshBtn.click();
       await flush(20);
       assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('无法连接到回收站服务'));
-      assert.equal(document.body.querySelector('.sc-trash-cmd').textContent, 'node bridge/trash-bridge.mjs');
+      assert.equal(document.body.querySelector('.sc-trash-cmd').textContent, 'node ~/.miyu/opt/session-confirm/bridge/trash-bridge.mjs');
 
       // 点击一键切回浏览器模式
       setupMockIndexedDb();

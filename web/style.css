@@ -698,6 +698,24 @@
   border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, transparent);
 }
 
+.sc-trash-alert-actions {
+  display: flex;
+  gap: calc(8px * var(--space, 1));
+  flex-wrap: wrap;
+}
+
+a.sc-btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sc-btn-primary {
+  border-color: color-mix(in srgb, var(--accent, #8ab4f8) 55%, transparent);
+  color: var(--accent, #8ab4f8);
+}
+
 .sc-trash-cmd {
   display: block;
   padding: calc(6px * var(--space, 1)) calc(8px * var(--space, 1));

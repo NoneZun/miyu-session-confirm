@@ -88,7 +88,7 @@ const TRASH_MAX_ITEMS_LIMIT = 200;
 const TRASH_CHUNK_BYTES = 64 * 1024;
 const TRASH_EXPORT_TIMEOUT_MS = 10000;
 const TRASH_SERVICE_TIMEOUT_MS = 10000;
-const TRASH_BRIDGE_CMD = 'node bridge/trash-bridge.mjs';
+const TRASH_BRIDGE_CMD = 'node ~/.miyu/opt/session-confirm/bridge/trash-bridge.mjs';
 
 /** raceTimeout 超时与中止记号：和正常回应区分开 */
 const TIMEOUT = Symbol('session-confirm.timeout');
@@ -3458,6 +3458,18 @@ function trashServiceUrl(ctx) {
   return raw || TRASH_DEFAULT_URL;
 }
 
+/** 判断目标 URL 是否与当前网页不同源（跨端口/跨域名时宿主 CSP connect-src 'self' 会拦截 fetch）。 @param {string} baseUrl */
+function isCrossOriginUrl(baseUrl) {
+  try {
+    const origin = typeof window !== 'undefined' ? window.location?.origin : '';
+    if (!origin || origin === 'null') return false;
+    const parsed = new URL(baseUrl, window.location.href);
+    return parsed.origin !== origin;
+  } catch {
+    return false;
+  }
+}
+
 /** 回收站服务 Bearer Token（可空）。 @param {any} ctx */
 function trashServiceToken(ctx) {
   return String(ctx?.config?.trash_service_token ?? '').trim();
@@ -4154,7 +4166,7 @@ function openTrash(ctx, live) {
     statusBox.hidden = true;
   };
 
-  /** @param {string} msg @param {boolean} [isError] @param {{cmd?: string, offerBrowserSwitch?: boolean}} [opts] */
+  /** @param {string} msg @param {boolean} [isError] @param {{cmd?: string, openUrl?: string, offerBrowserSwitch?: boolean}} [opts] */
   const showStatus = (msg, isError = false, opts = {}) => {
     clearChildren(statusBox);
     const alert = document.createElement('div');
@@ -4169,13 +4181,27 @@ function openTrash(ctx, live) {
       code.textContent = opts.cmd;
       alert.append(code);
     }
-    if (opts.offerBrowserSwitch) {
-      const sw = document.createElement('button');
-      sw.type = 'button';
-      sw.className = 'sc-btn';
-      sw.textContent = ctx.text('trash.switch_to_browser');
-      sw.addEventListener('click', () => switchMode('browser'));
-      alert.append(sw);
+    if (opts.openUrl || opts.offerBrowserSwitch) {
+      const row = document.createElement('div');
+      row.className = 'sc-trash-alert-actions';
+      if (opts.openUrl) {
+        const link = document.createElement('a');
+        link.className = 'sc-btn sc-btn-primary sc-trash-open';
+        link.href = opts.openUrl;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = ctx.text('trash.open_bridge_page');
+        row.append(link);
+      }
+      if (opts.offerBrowserSwitch) {
+        const sw = document.createElement('button');
+        sw.type = 'button';
+        sw.className = 'sc-btn';
+        sw.textContent = ctx.text('trash.switch_to_browser');
+        sw.addEventListener('click', () => switchMode('browser'));
+        row.append(sw);
+      }
+      alert.append(row);
     }
     statusBox.append(alert);
     statusBox.hidden = false;
@@ -4255,7 +4281,10 @@ function openTrash(ctx, live) {
     if (err?.kind === 'unauthorized') {
       showStatus(ctx.text('trash.service_unauthorized'), true, { offerBrowserSwitch: true });
     } else if (err?.kind === 'network') {
-      showStatus(ctx.text('trash.service_unreachable', { url: trashServiceUrl(ctx) }), true, {
+      const url = trashServiceUrl(ctx);
+      const cross = isCrossOriginUrl(url);
+      showStatus(ctx.text(cross ? 'trash.service_csp_blocked' : 'trash.service_unreachable', { url }), true, {
+        openUrl: cross ? url : undefined,
         cmd: TRASH_BRIDGE_CMD,
         offerBrowserSwitch: true,
       });

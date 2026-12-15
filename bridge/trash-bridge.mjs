@@ -308,6 +308,269 @@ function sendJson(res, status, payload) {
 }
 
 /**
+ * Built-in standalone HTML management page (same-origin, no CSP block).
+ * @param {{ authRequired: boolean }} opts
+ */
+function renderBridgeHtml({ authRequired }) {
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Miyu 会话回收站（磁盘服务）</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #131318;
+      --card: #1d1d24;
+      --border: rgba(255,255,255,.11);
+      --text: #e6e8ef;
+      --muted: #9aa0ae;
+      --accent: #8ab4f8;
+      --danger: #f28b82;
+      --ok: #81c995;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 18px 48px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.55 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .wrap { max-width: 780px; margin: 0 auto; }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 18px; margin: 0; font-weight: 600; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+    input[type="text"], input[type="password"] {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font: inherit;
+      min-width: 0;
+    }
+    .search { flex: 1 1 220px; }
+    .token-box { display: ${authRequired ? 'flex' : 'none'}; gap: 8px; align-items: center; margin-bottom: 14px; }
+    .token-box.show { display: flex; }
+    .token-box input { flex: 1 1 240px; }
+    button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 12px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) { border-color: rgba(255,255,255,.28); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.primary { background: rgba(138,180,248,.16); border-color: rgba(138,180,248,.45); color: var(--accent); }
+    button.danger { background: rgba(242,139,130,.12); border-color: rgba(242,139,130,.4); color: var(--danger); }
+    .status {
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      margin-bottom: 14px;
+      font-size: 13px;
+      display: none;
+    }
+    .status.show { display: block; }
+    .status.err { border-color: rgba(242,139,130,.45); color: var(--danger); }
+    .status.ok { border-color: rgba(129,201,149,.45); color: var(--ok); }
+    .list { display: flex; flex-direction: column; gap: 10px; }
+    .item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card);
+    }
+    .meta { min-width: 0; flex: 1; }
+    .title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .info { font-size: 12px; color: var(--muted); margin-top: 3px; word-break: break-all; }
+    .actions { display: flex; gap: 8px; flex-shrink: 0; }
+    .empty { text-align: center; padding: 36px 12px; color: var(--muted); border: 1px dashed var(--border); border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Miyu 会话回收站（磁盘服务）</h1>
+        <div class="sub">管理 ~/.miyu/root/trash/sessions 中的已删会话</div>
+      </div>
+      <button id="refreshBtn" class="primary" type="button">刷新</button>
+    </header>
+    <div id="tokenBox" class="token-box">
+      <input id="tokenInput" type="password" placeholder="输入 Bearer Token（若启动时启用了鉴权）" />
+      <button id="saveTokenBtn" type="button">保存并连接</button>
+    </div>
+    <div class="toolbar">
+      <input id="searchInput" class="search" type="text" placeholder="按标题或会话 ID 过滤…" />
+    </div>
+    <div id="statusBox" class="status"></div>
+    <div id="listBox" class="list"></div>
+  </div>
+  <script>
+    const TOKEN_KEY = 'miyu.trashBridge.token';
+    const tokenBox = document.getElementById('tokenBox');
+    const tokenInput = document.getElementById('tokenInput');
+    const saveTokenBtn = document.getElementById('saveTokenBtn');
+    const searchInput = document.getElementById('searchInput');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const statusBox = document.getElementById('statusBox');
+    const listBox = document.getElementById('listBox');
+    let allItems = [];
+
+    tokenInput.value = sessionStorage.getItem(TOKEN_KEY) || '';
+
+    function setStatus(msg, kind = '') {
+      if (!msg) { statusBox.className = 'status'; statusBox.textContent = ''; return; }
+      statusBox.className = 'status show ' + kind;
+      statusBox.textContent = msg;
+    }
+
+    function fmtBytes(n) {
+      if (!Number.isFinite(n) || n <= 0) return '0 B';
+      const u = ['B', 'KB', 'MB', 'GB'];
+      let i = 0, v = n;
+      while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+      return (v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)) + ' ' + u[i];
+    }
+
+    function fmtDate(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return iso || '';
+      return d.toLocaleString();
+    }
+
+    async function api(path, opts = {}) {
+      const headers = { ...(opts.headers || {}) };
+      const tok = tokenInput.value.trim();
+      if (tok) headers.Authorization = 'Bearer ' + tok;
+      const res = await fetch(path, { ...opts, headers });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.error || ('HTTP ' + res.status));
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    function render() {
+      const q = searchInput.value.trim().toLowerCase();
+      const items = q
+        ? allItems.filter((x) => String(x.title || '').toLowerCase().includes(q) || String(x.id || '').toLowerCase().includes(q))
+        : allItems;
+      listBox.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = allItems.length ? '没有匹配的会话' : '磁盘回收站是空的';
+        listBox.appendChild(empty);
+        return;
+      }
+      for (const item of items) {
+        const row = document.createElement('div');
+        row.className = 'item';
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const title = document.createElement('div');
+        title.className = 'title';
+        title.textContent = item.title || item.id;
+        const info = document.createElement('div');
+        info.className = 'info';
+        info.textContent = [fmtDate(item.deletedAt), item.turns + ' 轮', fmtBytes(item.size), item.id].join(' · ');
+        meta.append(title, info);
+
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        const restoreBtn = document.createElement('button');
+        restoreBtn.textContent = '恢复';
+        restoreBtn.addEventListener('click', async () => {
+          restoreBtn.disabled = true;
+          try {
+            await api('/trash/' + encodeURIComponent(item.id) + '/restore', { method: 'POST' });
+            allItems = allItems.filter((x) => x.id !== item.id);
+            render();
+            setStatus('已恢复「' + (item.title || item.id) + '」到活跃会话目录，请刷新 Miyu 网页端查看。', 'ok');
+          } catch (e) {
+            restoreBtn.disabled = false;
+            setStatus('恢复失败：' + e.message, 'err');
+          }
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'danger';
+        delBtn.textContent = '彻底删除';
+        delBtn.addEventListener('click', async () => {
+          if (!confirm('确认从磁盘永久删除「' + (item.title || item.id) + '」？此操作不可恢复。')) return;
+          delBtn.disabled = true;
+          try {
+            await api('/trash/' + encodeURIComponent(item.id), { method: 'DELETE' });
+            allItems = allItems.filter((x) => x.id !== item.id);
+            render();
+            setStatus('已从磁盘彻底删除「' + (item.title || item.id) + '」。', 'ok');
+          } catch (e) {
+            delBtn.disabled = false;
+            setStatus('删除失败：' + e.message, 'err');
+          }
+        });
+
+        actions.append(restoreBtn, delBtn);
+        row.append(meta, actions);
+        listBox.appendChild(row);
+      }
+    }
+
+    async function load() {
+      refreshBtn.disabled = true;
+      setStatus('');
+      try {
+        const data = await api('/trash');
+        allItems = Array.isArray(data.items) ? data.items : [];
+        render();
+      } catch (e) {
+        if (e.status === 401) {
+          tokenBox.classList.add('show');
+          setStatus('需要正确的 Bearer Token 才能访问回收站。', 'err');
+        } else {
+          setStatus('加载失败：' + e.message, 'err');
+        }
+      } finally {
+        refreshBtn.disabled = false;
+      }
+    }
+
+    saveTokenBtn.addEventListener('click', () => {
+      sessionStorage.setItem(TOKEN_KEY, tokenInput.value.trim());
+      load();
+    });
+    refreshBtn.addEventListener('click', load);
+    searchInput.addEventListener('input', render);
+    load();
+  </script>
+</body>
+</html>`;
+}
+
+/**
  * Create the HTTP server for the Trash Bridge.
  * @param {{ token?: string, trashDir: string, sessionsDir: string }} options
  */
@@ -327,12 +590,22 @@ export function createTrashBridgeServer(options) {
       return;
     }
 
+    const urlPath = (req.url || '/').split('?')[0];
+
+    if (req.method === 'GET' && (urlPath === '/' || urlPath === '/index.html')) {
+      const html = renderBridgeHtml({ authRequired: Boolean(token) });
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(html);
+      return;
+    }
+
     if (!verifyBearerToken(req.headers.authorization, token)) {
       sendJson(res, 401, { error: 'unauthorized' });
       return;
     }
-
-    const urlPath = (req.url || '/').split('?')[0];
 
     try {
       if (req.method === 'GET' && urlPath === '/health') {
