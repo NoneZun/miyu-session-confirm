@@ -1,0 +1,984 @@
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const TEST_DIR = path.dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = path.resolve(TEST_DIR, '..');
+const WEB_DIR = path.join(ROOT_DIR, 'web');
+const MANIFEST_PATH = path.join(WEB_DIR, 'manifest.json');
+const INDEX_PATH = path.join(WEB_DIR, 'index.js');
+const STYLE_PATH = path.join(WEB_DIR, 'style.css');
+
+const manifestRaw = fs.readFileSync(MANIFEST_PATH, 'utf8');
+const manifest = JSON.parse(manifestRaw);
+const indexSource = fs.readFileSync(INDEX_PATH, 'utf8');
+const styleSource = fs.readFileSync(STYLE_PATH, 'utf8');
+
+class MockClassList {
+  constructor(el) {
+    this.el = el;
+    this.set = new Set();
+  }
+  _syncFromString(str) {
+    this.set = new Set(String(str ?? '').split(/\s+/).filter(Boolean));
+  }
+  add(...names) {
+    for (const n of names) if (n) this.set.add(n);
+  }
+  remove(...names) {
+    for (const n of names) this.set.delete(n);
+  }
+  contains(name) {
+    return this.set.has(name);
+  }
+  toggle(name, force) {
+    if (force === true) {
+      this.set.add(name);
+      return true;
+    }
+    if (force === false) {
+      this.set.delete(name);
+      return false;
+    }
+    if (this.set.has(name)) {
+      this.set.delete(name);
+      return false;
+    }
+    this.set.add(name);
+    return true;
+  }
+  toString() {
+    return [...this.set].join(' ');
+  }
+}
+
+class MockElement {
+  constructor(tagName) {
+    this.tagName = String(tagName).toUpperCase();
+    this.id = '';
+    this.type = '';
+    this.value = '';
+    this.htmlFor = '';
+    this.placeholder = '';
+    this.maxLength = 0;
+    this.tabIndex = -1;
+    this.scrollTop = 0;
+    this.hidden = false;
+    this.disabled = false;
+    this.checked = false;
+    this.textContent = '';
+    this.children = [];
+    this.parentNode = null;
+    this.attributes = new Map();
+    this.dataset = {};
+    this.style = {
+      setProperty: (k, v) => {
+        this.style[k] = v;
+      },
+      removeProperty: (k) => {
+        delete this.style[k];
+      },
+    };
+    this.classList = new MockClassList(this);
+    this.listeners = new Map();
+  }
+
+  get className() {
+    return this.classList.toString();
+  }
+  set className(val) {
+    this.classList._syncFromString(val);
+  }
+
+  get isConnected() {
+    let cur = this;
+    while (cur) {
+      if (cur === globalThis.document?.body) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  setAttribute(k, v) {
+    const val = String(v);
+    this.attributes.set(k, val);
+    if (k === 'id') this.id = val;
+    if (k === 'for') this.htmlFor = val;
+  }
+  getAttribute(k) {
+    if (k === 'id' && this.id) return this.id;
+    if (k === 'for' && this.htmlFor) return this.htmlFor;
+    return this.attributes.has(k) ? this.attributes.get(k) : null;
+  }
+  removeAttribute(k) {
+    this.attributes.delete(k);
+    if (k === 'id') this.id = '';
+    if (k === 'for') this.htmlFor = '';
+  }
+  hasAttribute(k) {
+    return this.attributes.has(k);
+  }
+
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node == null) continue;
+      if (typeof node === 'string') {
+        this.textContent += node;
+        continue;
+      }
+      if (node.parentNode) {
+        const idx = node.parentNode.children.indexOf(node);
+        if (idx !== -1) node.parentNode.children.splice(idx, 1);
+      }
+      node.parentNode = this;
+      this.children.push(node);
+    }
+    if (this.tagName === 'SELECT' && this.children.length && !this.value) {
+      this.value = this.children[0].value;
+    }
+  }
+
+  replaceChildren(...nodes) {
+    for (const c of this.children) c.parentNode = null;
+    this.children = [];
+    if (this.tagName === 'SELECT') this.value = '';
+    this.append(...nodes);
+  }
+
+  remove() {
+    if (!this.parentNode) return;
+    const idx = this.parentNode.children.indexOf(this);
+    if (idx !== -1) this.parentNode.children.splice(idx, 1);
+    this.parentNode = null;
+  }
+
+  contains(other) {
+    let cur = other;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  addEventListener(type, fn, opts) {
+    const arr = this.listeners.get(type) ?? [];
+    arr.push({ fn, capture: Boolean(typeof opts === 'boolean' ? opts : opts?.capture) });
+    this.listeners.set(type, arr);
+  }
+
+  removeEventListener(type, fn) {
+    const arr = this.listeners.get(type);
+    if (!arr) return;
+    const idx = arr.findIndex((x) => x.fn === fn);
+    if (idx !== -1) arr.splice(idx, 1);
+  }
+
+  dispatchEvent(rawEv) {
+    const ev = {
+      type: rawEv.type,
+      target: rawEv.target ?? this,
+      currentTarget: this,
+      isComposing: Boolean(rawEv.isComposing),
+      keyCode: rawEv.keyCode ?? 0,
+      key: rawEv.key ?? '',
+      shiftKey: Boolean(rawEv.shiftKey),
+      ctrlKey: Boolean(rawEv.ctrlKey),
+      altKey: Boolean(rawEv.altKey),
+      metaKey: Boolean(rawEv.metaKey),
+      defaultPrevented: false,
+      _stopped: false,
+      _stoppedImmediate: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this._stopped = true;
+      },
+      stopImmediatePropagation() {
+        this._stopped = true;
+        this._stoppedImmediate = true;
+      },
+      ...rawEv,
+    };
+    if (!ev.target) ev.target = this;
+    const arr = [...(this.listeners.get(ev.type) ?? [])];
+    for (const item of arr) {
+      item.fn.call(this, ev);
+      if (ev._stoppedImmediate) break;
+    }
+    return !ev.defaultPrevented;
+  }
+
+  click() {
+    if (this.disabled) return;
+    this.dispatchEvent({ type: 'click', target: this });
+  }
+
+  focus() {
+    if (globalThis.document) {
+      globalThis.document.activeElement = this;
+    }
+  }
+
+  querySelector(sel) {
+    return findInTree(this, sel, true);
+  }
+  querySelectorAll(sel) {
+    return findInTree(this, sel, false);
+  }
+}
+
+function matchSimple(el, sel) {
+  if (!el || !(el instanceof MockElement)) return false;
+  if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+  if (sel.startsWith('#')) return el.id === sel.slice(1);
+  const attrMatch = sel.match(/^\[([^=\]]+)(?:="([^"]*)")?\]$/);
+  if (attrMatch) {
+    const val = el.getAttribute(attrMatch[1]);
+    return attrMatch[2] === undefined ? val !== null : val === attrMatch[2];
+  }
+  return el.tagName === sel.toUpperCase();
+}
+
+function findInTree(root, sel, firstOnly) {
+  const out = [];
+  const visit = (node) => {
+    for (const child of node.children ?? []) {
+      if (matchSimple(child, sel)) {
+        if (firstOnly) return child;
+        out.push(child);
+      }
+      const found = visit(child);
+      if (firstOnly && found) return found;
+    }
+    return null;
+  };
+  const hit = visit(root);
+  return firstOnly ? hit : out;
+}
+
+function setupDom(baseURI = '') {
+  const docListeners = new Map();
+  const body = new MockElement('body');
+  const doc = {
+    baseURI,
+    body,
+    activeElement: body,
+    createElement: (tag) => new MockElement(tag),
+    querySelector: (sel) => body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    addEventListener(type, fn, opts) {
+      const arr = docListeners.get(type) ?? [];
+      arr.push({ fn, capture: Boolean(typeof opts === 'boolean' ? opts : opts?.capture) });
+      docListeners.set(type, arr);
+    },
+    removeEventListener(type, fn) {
+      const arr = docListeners.get(type);
+      if (!arr) return;
+      const idx = arr.findIndex((x) => x.fn === fn);
+      if (idx !== -1) arr.splice(idx, 1);
+    },
+    dispatchEvent(rawEv) {
+      const ev = {
+        type: rawEv.type,
+        target: rawEv.target ?? body,
+        isComposing: Boolean(rawEv.isComposing),
+        keyCode: rawEv.keyCode ?? 0,
+        key: rawEv.key ?? '',
+        shiftKey: Boolean(rawEv.shiftKey),
+        ctrlKey: Boolean(rawEv.ctrlKey),
+        altKey: Boolean(rawEv.altKey),
+        metaKey: Boolean(rawEv.metaKey),
+        defaultPrevented: false,
+        _stopped: false,
+        _stoppedImmediate: false,
+        preventDefault() {
+          this.defaultPrevented = true;
+        },
+        stopPropagation() {
+          this._stopped = true;
+        },
+        stopImmediatePropagation() {
+          this._stopped = true;
+          this._stoppedImmediate = true;
+        },
+        ...rawEv,
+      };
+      const arr = [...(docListeners.get(ev.type) ?? [])];
+      for (const item of arr) {
+        item.fn.call(doc, ev);
+        if (ev._stoppedImmediate) break;
+      }
+      return !ev.defaultPrevented;
+    },
+  };
+  globalThis.HTMLElement = MockElement;
+  globalThis.document = doc;
+  globalThis.window = {
+    innerWidth: 1280,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  return doc;
+}
+
+setupDom();
+
+globalThis.__SC_TEST__ = {
+  failImports: new Set(),
+  sidebarCalls: [],
+  sessionsCalls: [],
+  projectCalls: [],
+};
+
+class Sidebar {
+  async removeAll(ids, extra) {
+    globalThis.__SC_TEST__.sidebarCalls.push({ ids, extra });
+    return 'sidebar-deleted';
+  }
+}
+class SessionsPage {
+  async remove(ids, extra) {
+    globalThis.__SC_TEST__.sessionsCalls.push({ ids, extra });
+    return 'sessions-deleted';
+  }
+}
+class App {
+  constructor(indexFn = () => [], projectsMap = new Map()) {
+    this.store = {
+      index: { all: indexFn },
+      projects: { get: (id) => projectsMap.get(id) },
+    };
+    this.composerSays = [];
+    this.composer = { say: (m) => this.composerSays.push(m) };
+  }
+  async deleteProject(projectId) {
+    globalThis.__SC_TEST__.projectCalls.push(projectId);
+    return 'project-deleted';
+  }
+}
+
+globalThis.__SC_TEST__.Sidebar = Sidebar;
+globalThis.__SC_TEST__.SessionsPage = SessionsPage;
+globalThis.__SC_TEST__.App = App;
+
+const WHITEBOX_URL = 'virtual:///session-confirm/web/index-whitebox.js';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.endsWith('/src/ui/sidebar.js')) {
+      if (globalThis.__SC_TEST__.failImports.has('sidebar')) {
+        return { url: 'virtual:///fail/sidebar.js', shortCircuit: true };
+      }
+      return { url: 'virtual:///src/ui/sidebar.js', shortCircuit: true };
+    }
+    if (specifier.endsWith('/src/ui/sessions-page.js')) {
+      if (globalThis.__SC_TEST__.failImports.has('sessions-page')) {
+        return { url: 'virtual:///fail/sessions-page.js', shortCircuit: true };
+      }
+      return { url: 'virtual:///src/ui/sessions-page.js', shortCircuit: true };
+    }
+    if (specifier.endsWith('/src/ui/app.js')) {
+      if (globalThis.__SC_TEST__.failImports.has('app')) {
+        return { url: 'virtual:///fail/app.js', shortCircuit: true };
+      }
+      return { url: 'virtual:///src/ui/app.js', shortCircuit: true };
+    }
+    if (specifier === WHITEBOX_URL) {
+      return { url: WHITEBOX_URL, shortCircuit: true };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url.startsWith('virtual:///fail/')) {
+      return {
+        format: 'module',
+        source: `throw new Error('simulated import failure: ${url}');`,
+        shortCircuit: true,
+      };
+    }
+    if (url === 'virtual:///src/ui/sidebar.js') {
+      return {
+        format: 'module',
+        source: 'export const Sidebar = globalThis.__SC_TEST__.Sidebar;',
+        shortCircuit: true,
+      };
+    }
+    if (url === 'virtual:///src/ui/sessions-page.js') {
+      return {
+        format: 'module',
+        source: 'export const SessionsPage = globalThis.__SC_TEST__.SessionsPage;',
+        shortCircuit: true,
+      };
+    }
+    if (url === 'virtual:///src/ui/app.js') {
+      return {
+        format: 'module',
+        source: 'export const App = globalThis.__SC_TEST__.App;',
+        shortCircuit: true,
+      };
+    }
+    if (url === WHITEBOX_URL) {
+      return {
+        format: 'module',
+        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
+        shortCircuit: true,
+      };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const mod = await import(WHITEBOX_URL);
+const realMod = await import(pathToFileURL(INDEX_PATH).href);
+
+function lookupText(key, vars = {}) {
+  const parts = String(key).split('.');
+  let cur = manifest.text.zh;
+  for (const p of parts) cur = cur?.[p];
+  let str = typeof cur === 'string' ? cur : key;
+  for (const [k, v] of Object.entries(vars)) {
+    str = str.replaceAll(`{${k}}`, String(v));
+  }
+  return str;
+}
+
+function makeCtx(overrides = {}) {
+  const cleanups = [];
+  const composerSays = [];
+  const coreCalls = [];
+  const modelCalls = [];
+  const ctx = {
+    id: 'session-confirm',
+    config: { ask: true, kb: '', model: '', ...(overrides.config ?? {}) },
+    text: (k, v) => lookupText(k, v),
+    effect(fn) {
+      const stop = fn();
+      if (typeof stop === 'function') cleanups.push(stop);
+    },
+    slots: { mount() {} },
+    packages: { set: async () => {} },
+    composer: {
+      say: (msg) => composerSays.push(msg),
+    },
+    sessions: {
+      summary: (id) => ({ title: `会话 ${id}` }),
+      index: { all: () => [] },
+      ...(overrides.sessions ?? {}),
+    },
+    core: {
+      request: async (op, payload) => {
+        coreCalls.push({ op, payload });
+        if (op === 'kb.list') return { bases: [] };
+        if (op === 'session.export') return { text: 'user: hi\nassistant: hello' };
+        if (op === 'model.call') {
+          modelCalls.push(payload);
+          return { text: '# 总结\n\n内容完整。' };
+        }
+        if (op === 'kb.create') return { base: { id: 'kb-new-1', name: payload?.name ?? 'new-kb' } };
+        if (op === 'blob.put') return { blob: 'blob-1' };
+        if (op === 'kb.add') return { ok: true, path: payload?.path ?? 'summaries/doc.md' };
+        return {};
+      },
+      ...(overrides.core ?? {}),
+    },
+    model: {
+      call: async (req) => {
+        modelCalls.push(req);
+        return { text: '# 总结\n\n内容完整。' };
+      },
+      ...(overrides.model ?? {}),
+    },
+    _composerSays: composerSays,
+    _coreCalls: coreCalls,
+    _modelCalls: modelCalls,
+    dispose() {
+      for (const fn of cleanups.splice(0)) fn();
+    },
+    ...overrides,
+  };
+  if (overrides.config) ctx.config = { ask: true, kb: '', model: '', ...overrides.config };
+  return ctx;
+}
+
+const flush = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+
+function makeLive() {
+  return {
+    dialogs: new Set(),
+    watchers: new Set(),
+    undo: [],
+    closed: false,
+    strip: null,
+    task: null,
+    queue: [],
+    pendingIds: new Set(),
+    running: false,
+    paused: false,
+    batch: { articles: [], rounds: [], labels: [] },
+  };
+}
+
+function flattenKeys(obj, prefix = '') {
+  const out = new Map();
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    const next = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [ck, cv] of flattenKeys(v, next)) out.set(ck, cv);
+    } else {
+      out.set(next, String(v ?? ''));
+    }
+  }
+  return out;
+}
+
+function placeholdersOf(str) {
+  return new Set([...String(str).matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((m) => m[1]));
+}
+
+describe('a. Manifest 与多语言完整性', () => {
+  it('web/manifest.json 结构合法且包含 composer~ 懒依赖', () => {
+    assert.equal(manifest.id, 'session-confirm');
+    assert.equal(typeof manifest.version, 'string');
+    assert.ok(Array.isArray(manifest.inject));
+    for (const dep of ['packages', 'sessions', 'slots', 'core', 'composer~']) {
+      assert.ok(manifest.inject.includes(dep), `manifest.inject 缺少 ${dep}`);
+    }
+    assert.ok(Array.isArray(manifest.styles) && manifest.styles.includes('style.css'));
+    assert.ok(manifest.text && manifest.text.zh && manifest.text.en && manifest.text.ja);
+  });
+
+  it('zh / en / ja 三语 key 集合与占位符 {...} 完全一致', () => {
+    const zh = flattenKeys(manifest.text.zh);
+    const en = flattenKeys(manifest.text.en);
+    const ja = flattenKeys(manifest.text.ja);
+
+    const zhKeys = [...zh.keys()].sort();
+    const enKeys = [...en.keys()].sort();
+    const jaKeys = [...ja.keys()].sort();
+
+    assert.deepEqual(enKeys, zhKeys, 'en 与 zh 的 i18n key 集合不一致');
+    assert.deepEqual(jaKeys, zhKeys, 'ja 与 zh 的 i18n key 集合不一致');
+
+    for (const k of zhKeys) {
+      const pZh = [...placeholdersOf(zh.get(k))].sort();
+      const pEn = [...placeholdersOf(en.get(k))].sort();
+      const pJa = [...placeholdersOf(ja.get(k))].sort();
+      assert.deepEqual(pEn, pZh, `key "${k}" 的 en 与 zh 占位符不一致`);
+      assert.deepEqual(pJa, pZh, `key "${k}" 的 ja 与 zh 占位符不一致`);
+    }
+  });
+
+  it('web/index.js 中静态引用的 ctx.text(...) key 全部存在于 manifest.text', () => {
+    const zh = flattenKeys(manifest.text.zh);
+    const matches = [...indexSource.matchAll(/ctx\.text\(\s*['"]([a-zA-Z0-9_.]+)['"]/g)];
+    assert.ok(matches.length > 10, '应能提取到静态 ctx.text 调用');
+    const missing = [];
+    for (const m of matches) {
+      if (!zh.has(m[1])) missing.push(m[1]);
+    }
+    assert.deepEqual(missing, [], `web/index.js 引用了未定义的 i18n key: ${missing.join(', ')}`);
+  });
+});
+
+describe('b. 第 8 项核心行为', () => {
+  beforeEach(() => {
+    setupDom();
+    globalThis.__SC_TEST__.failImports.clear();
+    globalThis.__SC_TEST__.sidebarCalls = [];
+    globalThis.__SC_TEST__.sessionsCalls = [];
+    globalThis.__SC_TEST__.projectCalls = [];
+    mod.modalStack.length = 0;
+  });
+
+  it('urlOf 优先基于 document.baseURI 解析并在离线无 HTTP baseURI 时回退 import.meta.url', () => {
+    document.baseURI = 'https://proxy.example.com/miyu/sub/';
+    assert.equal(mod.urlOf('src/ui/sidebar.js'), 'https://proxy.example.com/miyu/sub/src/ui/sidebar.js');
+    assert.equal(mod.urlOf('/src/ui/app.js'), 'https://proxy.example.com/miyu/sub/src/ui/app.js');
+
+    document.baseURI = '';
+    const offlineUrl = mod.urlOf('src/ui/sidebar.js');
+    assert.ok(offlineUrl.endsWith('/src/ui/sidebar.js'), `离线回退 URL 异常: ${offlineUrl}`);
+    assert.ok(!offlineUrl.startsWith('http'), '离线时不应解析为 http(s)');
+  });
+
+  it('wrapEntries 并发挂载且 3 个入口全部失效时显式 warn + composer.say 提醒一次', async () => {
+    const warns = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => warns.push(args.join(' '));
+    try {
+      const ctx = makeCtx();
+      const live = makeLive();
+      globalThis.__SC_TEST__.failImports.add('sidebar');
+      globalThis.__SC_TEST__.failImports.add('sessions-page');
+      globalThis.__SC_TEST__.failImports.add('app');
+      globalThis.fetch = async () => ({ ok: false, status: 404 });
+
+      await mod.wrapEntries(ctx, live);
+
+      assert.equal(ctx._composerSays.length, 1, '全部入口失败时应通过 composer.say 提醒 1 次');
+      assert.ok(ctx._composerSays[0].includes('没有包上'), '提醒文案应包含 entries_failed');
+      assert.ok(warns.some((w) => w.includes('没有包上')), '应输出 entries_failed 告警');
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+
+  it('进度小条复用按钮与列表 DOM 节点，且删除完成后 task.run 置为 null 释放引用', async () => {
+    const ctx = makeCtx();
+    const live = makeLive();
+    const strip = mod.ensureStrip(ctx, live);
+
+    const task = {
+      id: 't1',
+      ids: ['s1', 's2'],
+      choice: { review: true, mode: 'new', name: '测试库', taken: [] },
+      kb: '测试库',
+      run: async () => {},
+      articles: [],
+      rounds: [
+        { id: 's1', title: '会话 s1', state: 'waiting' },
+        { id: 's2', title: '会话 s2', state: 'waiting' },
+      ],
+      phase: 'export',
+      deleting: false,
+      canceled: false,
+      controller: new AbortController(),
+    };
+    live.task = task;
+    strip.task = task;
+    strip.expanded = true;
+    mod.paintBusy(ctx, live, task);
+
+    const firstCancelBtn = strip.actions.children[0];
+    const firstRoundLi = strip.roundNodes.get('s1').li;
+    assert.ok(firstCancelBtn, '应创建取消按钮');
+    assert.ok(firstRoundLi, '应创建轮次列表项');
+
+    task.phase = 'summary';
+    task.rounds[0].state = 'done';
+    mod.paintBusy(ctx, live, task);
+    assert.equal(strip.actions.children[0], firstCancelBtn, '进度小条取消按钮应复用同一 DOM 节点');
+    assert.equal(strip.roundNodes.get('s1').li, firstRoundLi, '进度列表项应复用同一 DOM 节点');
+
+    let ranDelete = false;
+    task.run = async () => {
+      ranDelete = true;
+    };
+    await mod.runTask(ctx, live, task);
+    assert.equal(ranDelete, true, '应执行原删除函数');
+    assert.equal(task.run, null, '删除完成后应将 task.run 置为 null 释放闭包');
+    if (live.strip?.hideTimer) clearTimeout(live.strip.hideTimer);
+  });
+
+  it('多篇预览支持 1 / N 切换，打开时暂停 60s 自动隐藏并在关闭后恢复', () => {
+    const ctx = makeCtx();
+    const live = makeLive();
+    const strip = mod.ensureStrip(ctx, live);
+    strip.view = { state: 'done', count: 2, label: '回顾库' };
+    mod.setHideTimer(ctx, live, mod.SUCCESS_HIDE_MS);
+    assert.ok(live.strip.hideTimer, '完成态小条应启动 60s 自动隐藏定时器');
+
+    const task = {
+      kb: '回顾库',
+      choice: { kb: 'kb-1', label: '回顾库' },
+      articles: [
+        { title: '第一篇', text: '正文一', kb: 'kb-1', label: '回顾库', path: 'summaries/1.md' },
+        { title: '第二篇', text: '正文二', kb: 'kb-1', label: '回顾库', path: 'summaries/2.md' },
+      ],
+    };
+
+    const timers = [];
+    const origSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms, ...args) => {
+      const id = origSetTimeout(fn, ms, ...args);
+      timers.push({ ms, id });
+      return id;
+    };
+    try {
+      mod.openView(ctx, live, task);
+      assert.equal(live.strip.hideTimer, null, '打开预览窗后应暂停并清空 hideTimer');
+
+      const pager = document.body.querySelector('.sc-view-pager');
+      const titleEl = document.body.querySelector('.sc-view-title');
+      const navBtns = document.body.querySelector('.sc-view-nav').children.filter((el) => el.tagName === 'BUTTON');
+      const [prevBtn, nextBtn] = navBtns;
+      assert.equal(pager.textContent, '1 / 2');
+      assert.equal(titleEl.textContent, '第一篇');
+      assert.equal(prevBtn.disabled, true);
+      assert.equal(nextBtn.disabled, false);
+
+      nextBtn.click();
+      assert.equal(pager.textContent, '2 / 2');
+      assert.equal(titleEl.textContent, '第二篇');
+      assert.equal(prevBtn.disabled, false);
+      assert.equal(nextBtn.disabled, true);
+
+      document.dispatchEvent({ type: 'keydown', key: 'ArrowLeft' });
+      assert.equal(pager.textContent, '1 / 2');
+      assert.equal(titleEl.textContent, '第一篇');
+
+      const closeBtn = document.body.querySelector('.sc-view-foot').children.find((el) => el.tagName === 'BUTTON');
+      closeBtn.click();
+      assert.ok(live.strip.hideTimer, '关闭预览窗后应恢复 hideTimer');
+      assert.ok(timers.some((t) => t.ms === mod.SUCCESS_HIDE_MS), '恢复的定时器时长应为 60000ms');
+    } finally {
+      globalThis.setTimeout = origSetTimeout;
+      if (live.strip?.hideTimer) clearTimeout(live.strip.hideTimer);
+    }
+  });
+});
+
+describe('c. 第 9 项交互、无障碍与 CSS 兜底', () => {
+  beforeEach(() => {
+    setupDom();
+    mod.modalStack.length = 0;
+  });
+
+  it('openAsk 与 openView 在输入法 isComposing 或 keyCode === 229 时按 Esc 不误关', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [] } : {}) },
+    });
+    const live = makeLive();
+
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(5);
+    assert.ok(document.body.querySelector('.sc-ask'));
+
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', isComposing: true });
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', keyCode: 229 });
+    assert.equal(mod.modalStack.length, 1, '输入法组合态 Esc 不应关闭确认框');
+
+    document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    const res = await pAsk;
+    assert.equal(res, null);
+    assert.equal(mod.modalStack.length, 0);
+
+    mod.openView(ctx, live, { articles: [{ title: 'A', text: 'B', kb: 'K' }] });
+    assert.equal(mod.modalStack.length, 1);
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', isComposing: true });
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', keyCode: 229 });
+    assert.equal(mod.modalStack.length, 1, '输入法组合态 Esc 不应关闭预览框');
+    document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(mod.modalStack.length, 0);
+  });
+
+  it('框内拖选滑到遮罩松开不误关，只有遮罩按下并松开才关闭', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [] } : {}) },
+    });
+    const live = makeLive();
+
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(5);
+    const layer = document.body.querySelector('.sc-ask');
+    const card = document.body.querySelector('.sc-card');
+
+    layer.dispatchEvent({ type: 'pointerdown', target: card });
+    layer.dispatchEvent({ type: 'click', target: layer });
+    assert.equal(mod.modalStack.length, 1, '框内按下滑到遮罩松开不应关闭确认框');
+
+    layer.dispatchEvent({ type: 'pointerdown', target: layer });
+    layer.dispatchEvent({ type: 'click', target: layer });
+    assert.equal(await pAsk, null);
+    assert.equal(mod.modalStack.length, 0);
+
+    mod.openView(ctx, live, { articles: [{ title: 'A', text: 'B', kb: 'K' }] });
+    const viewLayer = document.body.querySelector('.sc-view');
+    const viewCard = document.body.querySelector('.sc-view-card');
+    viewLayer.dispatchEvent({ type: 'pointerdown', target: viewCard });
+    viewLayer.dispatchEvent({ type: 'click', target: viewLayer });
+    assert.equal(mod.modalStack.length, 1, '预览框内按下滑到遮罩松开不应关闭');
+    viewLayer.dispatchEvent({ type: 'pointerdown', target: viewLayer });
+    viewLayer.dispatchEvent({ type: 'click', target: viewLayer });
+    assert.equal(mod.modalStack.length, 0);
+  });
+
+  it('openAsk 关闭动画过滤子元素冒泡的 animationend', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [] } : {}) },
+    });
+    const live = makeLive();
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(5);
+    const layer = document.body.querySelector('.sc-ask');
+    const card = document.body.querySelector('.sc-card');
+
+    document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await pAsk;
+    assert.ok(layer.classList.contains('is-leaving'));
+    assert.equal(layer.isConnected, true, '触发退场动画时 layer 仍在 DOM 中');
+
+    layer.dispatchEvent({ type: 'animationend', target: card });
+    assert.equal(layer.isConnected, true, '子元素 animationend 不应提前移除 layer');
+
+    layer.dispatchEvent({ type: 'animationend', target: layer });
+    assert.equal(layer.isConnected, false, 'layer 自身 animationend 应立即移除节点');
+  });
+
+  it('<label for> 与 <select id> 及新建输入框 <input id> 正确关联', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [{ id: 'kb1', name: '库1' }] } : {}) },
+    });
+    const live = makeLive();
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(5);
+
+    const switchBtn = document.body.querySelector('.sc-switch');
+    switchBtn.click();
+
+    const select = document.body.querySelector('.sc-select');
+    const input = document.body.querySelector('.sc-input');
+    const labels = document.body.querySelectorAll('.sc-label');
+    assert.ok(select.id, 'select 应有 id');
+    assert.ok(input.id, 'input 应有 id');
+    assert.ok(labels.some((l) => l.htmlFor === select.id), '应存在 htmlFor 指向 select.id 的 label');
+    assert.ok(labels.some((l) => l.htmlFor === input.id), '应存在 htmlFor 指向 input.id 的 label');
+
+    document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    await pAsk;
+  });
+
+  it('旧环境无 inert 时回退 aria-hidden="true"，并在关闭后准确还原原值', () => {
+    const siblingNoAttr = document.createElement('div');
+    const siblingFalse = document.createElement('div');
+    siblingFalse.setAttribute('aria-hidden', 'false');
+    const layer = document.createElement('div');
+    document.body.append(siblingNoAttr, siblingFalse, layer);
+
+    assert.equal('inert' in siblingNoAttr, false, '测试环境应模拟无 inert 属性');
+    const restore1 = mod.inertOthers(layer);
+    const restore2 = mod.inertOthers(layer);
+
+    assert.equal(siblingNoAttr.getAttribute('aria-hidden'), 'true');
+    assert.equal(siblingFalse.getAttribute('aria-hidden'), 'true');
+
+    restore1();
+    assert.equal(siblingNoAttr.getAttribute('aria-hidden'), 'true');
+    assert.equal(siblingFalse.getAttribute('aria-hidden'), 'true');
+
+    restore2();
+    assert.equal(siblingNoAttr.getAttribute('aria-hidden'), null);
+    assert.equal(siblingFalse.getAttribute('aria-hidden'), 'false');
+  });
+
+  it('web/style.css 包含禁用危险按钮、CSS 变量 fallback 与窄屏滚动约束', () => {
+    assert.match(styleSource, /\.sc-btn\.sc-danger:not\(:disabled\):hover/);
+    assert.match(styleSource, /\.sc-btn\.sc-danger:disabled:hover/);
+    assert.match(styleSource, /max-height:\s*calc\(100dvh\s*-\s*32px\)/);
+    assert.match(styleSource, /overflow-y:\s*auto/);
+    assert.match(styleSource, /overscroll-behavior:\s*contain/);
+    for (const v of ['--surface', '--text', '--danger', '--line', '--r-14', '--space']) {
+      const re = new RegExp(`var\\(${v}\\s*,`);
+      assert.match(styleSource, re, `CSS 变量 ${v} 应提供 fallback 默认值`);
+    }
+  });
+});
+
+describe('d. v0.4.8+ 核心契约', () => {
+  beforeEach(() => {
+    setupDom();
+    mod.modalStack.length = 0;
+  });
+
+  it('回顾开关默认关闭：直接点删除不调模型不写库，直接返回 { review: false }', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [{ id: 'kb1', name: '库1' }] } : {}) },
+    });
+    const live = makeLive();
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(5);
+
+    const switchBtn = document.body.querySelector('.sc-switch');
+    const field = document.body.querySelector('.sc-field');
+    assert.equal(switchBtn.getAttribute('aria-checked'), 'false');
+    assert.equal(switchBtn.classList.contains('is-on'), false);
+    assert.equal(field.hidden, true, '默认关闭时「回顾到」字段应隐藏');
+
+    const delBtn = document.body.querySelector('.sc-danger');
+    assert.equal(delBtn.disabled, false, '默认关闭时删除按钮立即可用');
+    delBtn.click();
+
+    const choice = await pAsk;
+    assert.deepEqual(choice, { review: false });
+    assert.equal(ctx._modelCalls.length, 0);
+  });
+
+  it('零可写库时不锁死开关，仍可拨开并选择新建知识库', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [] } : {}) },
+    });
+    const live = makeLive();
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(10);
+
+    const switchBtn = document.body.querySelector('.sc-switch');
+    assert.equal(switchBtn.disabled, false, '零库时开关不应被禁用');
+    switchBtn.click();
+    assert.equal(switchBtn.getAttribute('aria-checked'), 'true');
+
+    const select = document.body.querySelector('.sc-select');
+    assert.equal(select.value, '__new__');
+    const delBtn = document.body.querySelector('.sc-danger');
+    assert.equal(delBtn.disabled, false);
+    delBtn.click();
+
+    const choice = await pAsk;
+    assert.equal(choice.review, true);
+    assert.equal(choice.mode, 'new');
+  });
+
+  it('读库失败时禁用回顾开关并显示 list_failed 提示，仍可直接删除或取消', async () => {
+    const ctx = makeCtx({
+      core: {
+        request: async (op) => {
+          if (op === 'kb.list') throw new Error('network down');
+          return {};
+        },
+      },
+    });
+    const live = makeLive();
+    const pAsk = mod.openAsk(ctx, live, { ids: ['s1'] });
+    await flush(10);
+
+    const switchBtn = document.body.querySelector('.sc-switch');
+    assert.equal(switchBtn.disabled, true, '读库失败时回顾开关应禁用');
+    assert.equal(switchBtn.getAttribute('aria-checked'), 'false');
+    const reviewNote = document.body.querySelectorAll('.sc-note').find((n) => !n.hidden && n.textContent.includes('知识库清单没读出来'));
+    assert.ok(reviewNote, '应显示 archive.review.list_failed 提示');
+
+    const delBtn = document.body.querySelector('.sc-danger');
+    assert.equal(delBtn.disabled, false, '读库失败时仍可直接点删除');
+    delBtn.click();
+    assert.deepEqual(await pAsk, { review: false });
+  });
+
+  it('删项目时若索引返回 null 则按失败处理，不删项目并提示 project_unknown', async () => {
+    const warns = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => warns.push(args.join(' '));
+    try {
+      const ctx = makeCtx({
+        sessions: {
+          summary: (id) => ({ title: `会话 ${id}` }),
+          index: { all: () => null },
+        },
+      });
+      realMod.apply(ctx);
+      await flush(20);
+
+      const app = new App(() => null, new Map());
+      const res = await app.deleteProject('proj-1');
+      assert.equal(res, undefined);
+      assert.equal(globalThis.__SC_TEST__.projectCalls.length, 0, '索引不可用时绝不调用原 deleteProject');
+      assert.ok(ctx._composerSays.some((m) => m.includes('读不到会话清单')), '应通过 composer.say 提示 project_unknown');
+      ctx.dispose();
+    } finally {
+      console.warn = origWarn;
+    }
+  });
+});
