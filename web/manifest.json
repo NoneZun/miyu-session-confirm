@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.4.10",
+  "version": "0.4.11",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -65,6 +65,72 @@
         "en": "Follows the chat model by default; Lite, Standard, Flagship, or a provider/model.",
         "zh": "默认跟随对话模型；也可以选轻量、标准、旗舰档，或填「供应商/模型」。",
         "ja": "既定では会話のモデルに合わせます。軽量・標準・旗艦、または「プロバイダー/モデル」も使えます。"
+      }
+    },
+    "trash_mode": {
+      "type": "enum",
+      "values": ["browser", "service"],
+      "default": "browser",
+      "applies": "live",
+      "name": {
+        "en": "Session trash mode",
+        "zh": "会话回收站模式",
+        "ja": "会話ゴミ箱モード"
+      },
+      "description": {
+        "en": "Choose Browser local trash (IndexedDB) or Local/remote trash service (reads ~/.miyu/root/trash/sessions).",
+        "zh": "选择「浏览器本地回收站（IndexedDB）」或「本机/远程回收站服务（读取 ~/.miyu/root/trash/sessions）」。",
+        "ja": "「ブラウザローカルゴミ箱（IndexedDB）」または「ローカル／リモートゴミ箱サービス（~/.miyu/root/trash/sessions を読み取り）」を選択します。"
+      }
+    },
+    "trash_service_url": {
+      "type": "string",
+      "default": "http://127.0.0.1:18731",
+      "applies": "live",
+      "advanced": true,
+      "name": {
+        "en": "Trash service URL",
+        "zh": "回收站服务地址",
+        "ja": "ゴミ箱サービス URL"
+      },
+      "description": {
+        "en": "Base URL of the optional trash bridge service (used in service mode).",
+        "zh": "可选回收站桥接服务的地址（仅服务模式使用）。",
+        "ja": "オプションのゴミ箱ブリッジサービスの URL（サービスモードで使用）。"
+      }
+    },
+    "trash_service_token": {
+      "type": "string",
+      "default": "",
+      "applies": "live",
+      "advanced": true,
+      "name": {
+        "en": "Trash service token",
+        "zh": "回收站服务密钥（Token）",
+        "ja": "ゴミ箱サービストークン"
+      },
+      "description": {
+        "en": "Optional Bearer token for authenticating against a remote or token-protected trash service.",
+        "zh": "可选 Bearer Token，用于远程或启用鉴权的回收站服务。",
+        "ja": "リモートまたはトークン保護されたゴミ箱サービスに接続するための任意 Bearer トークン。"
+      }
+    },
+    "trash_max_items": {
+      "type": "integer",
+      "default": 20,
+      "min": 1,
+      "max": 200,
+      "applies": "live",
+      "advanced": true,
+      "name": {
+        "en": "Max items in browser trash",
+        "zh": "浏览器回收站最多保留条数",
+        "ja": "ブラウザゴミ箱の最大保持件数"
+      },
+      "description": {
+        "en": "Maximum number of deleted sessions kept in browser IndexedDB (1–200); oldest items are evicted automatically.",
+        "zh": "浏览器 IndexedDB 最多保留的已删会话数（1–200），超出时自动淘汰最旧条目。",
+        "ja": "ブラウザの IndexedDB に保持する削除済み会話の上限（1〜200）。超過時は古いものから自動削除されます。"
       }
     }
   },
@@ -173,7 +239,56 @@
           "flagship": "旗舰池",
           "custom": "自定义…",
           "custom_hint": "供应商/模型，例如 deepseek/deepseek-chat"
+        },
+        "trash_mode": {
+          "name": "会话回收站模式",
+          "desc": "选择「浏览器本地回收站（IndexedDB）」或「本机/远程回收站服务（读取 ~/.miyu/root/trash/sessions）」。",
+          "browser": "浏览器本地回收站（IndexedDB）",
+          "service": "本机/远程回收站服务"
+        },
+        "trash_service_url": {
+          "name": "回收站服务地址",
+          "desc": "可选回收站桥接服务的地址（仅服务模式使用）。",
+          "hint": "http://127.0.0.1:18731"
+        },
+        "trash_service_token": {
+          "name": "回收站服务密钥（Token）",
+          "desc": "可选 Bearer Token，用于远程或启用鉴权的回收站服务。",
+          "hint": "留空表示不带 Token"
+        },
+        "trash_max_items": {
+          "name": "浏览器回收站最多保留条数",
+          "desc": "浏览器 IndexedDB 最多保留的已删会话数（1–200），超出时自动淘汰最旧条目。"
         }
+      },
+      "trash": {
+        "button": "会话回收站",
+        "title": "会话回收站",
+        "mode": {
+          "browser": "浏览器回收站",
+          "service": "回收站服务"
+        },
+        "switch_mode": "切换模式",
+        "switch_to_browser": "切回浏览器回收站",
+        "clear": "清空",
+        "refresh": "刷新",
+        "loading": "正在读取回收站…",
+        "empty": "回收站是空的",
+        "restore": "恢复",
+        "restoring": "恢复中…",
+        "purge": "彻底删除",
+        "purging": "删除中…",
+        "meta_turns": "{turns} 轮",
+        "restore_ok_browser": "已恢复「{title}」，可在会话列表中查看。",
+        "restore_ok_service": "已恢复「{title}」，请刷新会话列表或页面查看。",
+        "restore_failed": "恢复失败：{why}",
+        "purge_failed": "彻底删除失败：{why}",
+        "clear_failed": "清空失败：{why}",
+        "service_unreachable": "无法连接到回收站服务（{url}）。请先启动桥接服务：",
+        "service_unauthorized": "回收站服务鉴权失败（HTTP 401）。请检查设置中的 Token 是否与服务端一致。",
+        "service_error": "回收站服务返回错误（{why}）。",
+        "browser_unsupported": "当前浏览器环境不支持 IndexedDB。",
+        "unknown_error": "未知错误"
       },
       "warn": {
         "list_failed": "读不到知识库清单（{why}）",
@@ -194,7 +309,8 @@
         "dialog_failed": "确认框画不出来，这一次没有删（{why}）",
         "project_unknown": "读不到会话清单，不知道项目里有哪些会话，项目没有删",
         "strip_failed": "小条画不出来，这次没有回顾也没有删（{why}）",
-        "delete_failed": "回顾好了，但删除时出错（{why}）"
+        "delete_failed": "回顾好了，但删除时出错（{why}）",
+        "trash_mount_failed": "回收站入口挂不上（{why}）"
       }
     },
     "en": {
@@ -298,7 +414,56 @@
           "flagship": "Flagship pool",
           "custom": "Custom…",
           "custom_hint": "provider/model, e.g. deepseek/deepseek-chat"
+        },
+        "trash_mode": {
+          "name": "Session trash mode",
+          "desc": "Choose Browser local trash (IndexedDB) or Local/remote trash service (reads ~/.miyu/root/trash/sessions).",
+          "browser": "Browser local trash (IndexedDB)",
+          "service": "Local/remote trash service"
+        },
+        "trash_service_url": {
+          "name": "Trash service URL",
+          "desc": "Base URL of the optional trash bridge service (used in service mode).",
+          "hint": "http://127.0.0.1:18731"
+        },
+        "trash_service_token": {
+          "name": "Trash service token",
+          "desc": "Optional Bearer token for authenticating against a remote or token-protected trash service.",
+          "hint": "Leave empty if no token is required"
+        },
+        "trash_max_items": {
+          "name": "Max items in browser trash",
+          "desc": "Maximum number of deleted sessions kept in browser IndexedDB (1–200); oldest items are evicted automatically."
         }
+      },
+      "trash": {
+        "button": "Session trash",
+        "title": "Session trash",
+        "mode": {
+          "browser": "Browser trash",
+          "service": "Trash service"
+        },
+        "switch_mode": "Switch mode",
+        "switch_to_browser": "Switch to browser trash",
+        "clear": "Clear all",
+        "refresh": "Refresh",
+        "loading": "Loading trash…",
+        "empty": "Trash is empty",
+        "restore": "Restore",
+        "restoring": "Restoring…",
+        "purge": "Delete permanently",
+        "purging": "Deleting…",
+        "meta_turns": "{turns} turns",
+        "restore_ok_browser": "Restored “{title}”. You can view it in the session list.",
+        "restore_ok_service": "Restored “{title}”. Refresh the session list or page to view it.",
+        "restore_failed": "Restore failed: {why}",
+        "purge_failed": "Permanent delete failed: {why}",
+        "clear_failed": "Clear failed: {why}",
+        "service_unreachable": "Could not reach trash service ({url}). Start the bridge service first:",
+        "service_unauthorized": "Trash service authentication failed (HTTP 401). Check that the token in settings matches the server.",
+        "service_error": "Trash service error ({why}).",
+        "browser_unsupported": "IndexedDB is not available in this browser environment.",
+        "unknown_error": "unknown error"
       },
       "warn": {
         "list_failed": "Couldn't read the knowledge bases ({why})",
@@ -319,7 +484,8 @@
         "dialog_failed": "Couldn't draw the confirmation dialog, so nothing was deleted ({why})",
         "project_unknown": "Couldn't read the session index, so the project was not deleted",
         "strip_failed": "Couldn't draw the progress strip, so nothing was recapped or deleted ({why})",
-        "delete_failed": "The recap succeeded, but deleting failed ({why})"
+        "delete_failed": "The recap succeeded, but deleting failed ({why})",
+        "trash_mount_failed": "Couldn't mount the trash button ({why})"
       }
     },
     "ja": {
@@ -423,7 +589,56 @@
           "flagship": "旗艦プール",
           "custom": "カスタム…",
           "custom_hint": "プロバイダー/モデル（例：deepseek/deepseek-chat）"
+        },
+        "trash_mode": {
+          "name": "会話ゴミ箱モード",
+          "desc": "「ブラウザローカルゴミ箱（IndexedDB）」または「ローカル／リモートゴミ箱サービス（~/.miyu/root/trash/sessions を読み取り）」を選択します。",
+          "browser": "ブラウザローカルゴミ箱（IndexedDB）",
+          "service": "ローカル／リモートゴミ箱サービス"
+        },
+        "trash_service_url": {
+          "name": "ゴミ箱サービス URL",
+          "desc": "オプションのゴミ箱ブリッジサービスの URL（サービスモードで使用）。",
+          "hint": "http://127.0.0.1:18731"
+        },
+        "trash_service_token": {
+          "name": "ゴミ箱サービストークン",
+          "desc": "リモートまたはトークン保護されたゴミ箱サービスに接続するための任意 Bearer トークン。",
+          "hint": "トークン不要の場合は空欄"
+        },
+        "trash_max_items": {
+          "name": "ブラウザゴミ箱の最大保持件数",
+          "desc": "ブラウザの IndexedDB に保持する削除済み会話の上限（1〜200）。超過時は古いものから自動削除されます。"
         }
+      },
+      "trash": {
+        "button": "会話のゴミ箱",
+        "title": "会話のゴミ箱",
+        "mode": {
+          "browser": "ブラウザゴミ箱",
+          "service": "ゴミ箱サービス"
+        },
+        "switch_mode": "モード切替",
+        "switch_to_browser": "ブラウザゴミ箱に戻す",
+        "clear": "空にする",
+        "refresh": "更新",
+        "loading": "ゴミ箱を読み込んでいます…",
+        "empty": "ゴミ箱は空です",
+        "restore": "復元",
+        "restoring": "復元中…",
+        "purge": "完全に削除",
+        "purging": "削除中…",
+        "meta_turns": "{turns} ターン",
+        "restore_ok_browser": "「{title}」を復元しました。会話一覧で確認できます。",
+        "restore_ok_service": "「{title}」を復元しました。会話一覧またはページを更新して確認してください。",
+        "restore_failed": "復元に失敗しました：{why}",
+        "purge_failed": "完全削除に失敗しました：{why}",
+        "clear_failed": "空にできませんでした：{why}",
+        "service_unreachable": "ゴミ箱サービス（{url}）に接続できません。先にブリッジサービスを起動してください：",
+        "service_unauthorized": "ゴミ箱サービスの認証に失敗しました（HTTP 401）。設定のトークンがサーバーと一致しているか確認してください。",
+        "service_error": "ゴミ箱サービスでエラーが発生しました（{why}）。",
+        "browser_unsupported": "このブラウザ環境では IndexedDB が利用できません。",
+        "unknown_error": "不明なエラー"
       },
       "warn": {
         "list_failed": "知識ベースの一覧を読み込めません（{why}）",
@@ -444,7 +659,8 @@
         "dialog_failed": "確認の画面を描けなかったため、何も削除していません（{why}）",
         "project_unknown": "会話の一覧を読めず、プロジェクトにどの会話があるか分からないため、プロジェクトは削除していません",
         "strip_failed": "進捗バーを描けなかったため、振り返りも削除もしていません（{why}）",
-        "delete_failed": "振り返りは成功しましたが、削除でエラーが起きました（{why}）"
+        "delete_failed": "振り返りは成功しましたが、削除でエラーが起きました（{why}）",
+        "trash_mount_failed": "ゴミ箱ボタンを表示できません（{why}）"
       }
     }
   }

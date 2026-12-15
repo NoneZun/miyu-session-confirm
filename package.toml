@@ -6,10 +6,17 @@
 # 回顾放到后台任务里顺序跑（左下角一条进度小条，可展开、可取消、失败可重试），写成功以后才删；成功后点「查看」可预览文章（多篇支持翻页）。
 # 删项目在有可写库时按默认库后台回顾；没有可写库或清单读不出时退化成同一个确认框（开关默认关，能新建库时打开就能回顾）。
 # 开关和回顾设置都在「设置 → 软件包 → 删除会话前再确认并回顾」（或「设置 → 删除会话」）里改；支持懒依赖 composer~。
+#
+# 会话回收站（两种模式）：
+# - 左下角 sidebar.actions 挂载回收站图标按钮（内联 SVG），点击打开回收站弹窗（支持切换模式、恢复、彻底删除、清空）。
+# - 浏览器模式（browser）：删会话前静默通过宿主 /export 备份 ZIP 到 IndexedDB（miyu-session-confirm-trash），按 trash_max_items 淘汰最旧条目；恢复时分块上传并调用 session.import。
+# - 服务模式（service）：对接可选桥接服务 bridge/trash-bridge.mjs（默认 http://127.0.0.1:18731，支持 Bearer Token），读取、恢复或彻底删除 ~/.miyu/root/trash/sessions。
+# - 新增设置：trash_mode、trash_service_url、trash_service_token、trash_max_items。
 
 [package]
-version = "0.4.10"
+version = "0.4.11"
 miyu = "2026.12.0"
+license = "MIT"
 name = { en = "Confirm and recap before deleting a session", zh = "删除会话前再确认并回顾", ja = "会話を削除する前に確認して振り返る" }
 summary = { en = "Asks before a session is deleted, then recaps it in the background into a knowledge base and deletes it only on success", zh = "删会话之前先问一句，确认后在后台把会话回顾成文章写进知识库，写成功才删；进度显示在左下角小条上", ja = "会話を削除する前に尋ね、確認後はバックグラウンドで記事にまとめて知識ベースへ保存し、成功したときだけ削除します" }
 icon = "trash-2"

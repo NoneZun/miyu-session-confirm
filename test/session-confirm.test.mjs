@@ -440,7 +440,7 @@ registerHooks({
     if (url === WHITEBOX_URL) {
       return {
         format: 'module',
-        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
+        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, backupBeforeDelete, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
         shortCircuit: true,
       };
     }
@@ -1146,5 +1146,328 @@ describe('e. /delete (App.deleteCurrent) 拦截与后台回顾', () => {
     assert.equal(res, 'current-deleted');
     assert.deepEqual(globalThis.__SC_TEST__.deleteCurrentCalls, ['s-after-dispose']);
     assert.equal(document.body.querySelector('.sc-overlay'), null);
+  });
+});
+
+function setupMockIndexedDb() {
+  const stores = new Map();
+  const reqWith = (fn) => {
+    const req = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+    queueMicrotask(() => {
+      try {
+        req.result = fn(req);
+        req.onsuccess?.({ target: req });
+      } catch (err) {
+        req.error = err;
+        req.onerror?.({ target: req });
+      }
+    });
+    return req;
+  };
+  globalThis.indexedDB = {
+    open(name) {
+      const db = {
+        objectStoreNames: { contains: (s) => stores.has(`${name}:${s}`) },
+        createObjectStore(s) {
+          if (!stores.has(`${name}:${s}`)) stores.set(`${name}:${s}`, new Map());
+          return {};
+        },
+        transaction(s) {
+          const key = `${name}:${s}`;
+          if (!stores.has(key)) stores.set(key, new Map());
+          const map = stores.get(key);
+          const tx = {
+            oncomplete: null,
+            onerror: null,
+            onabort: null,
+            objectStore() {
+              return {
+                put: (val) => reqWith(() => { map.set(val.id, val); return val.id; }),
+                get: (id) => reqWith(() => map.get(id)),
+                getAll: () => reqWith(() => [...map.values()]),
+                delete: (id) => reqWith(() => { map.delete(id); return undefined; }),
+                clear: () => reqWith(() => { map.clear(); return undefined; }),
+              };
+            },
+          };
+          return tx;
+        },
+        close() {},
+      };
+      const req = { result: db, error: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+      queueMicrotask(() => {
+        try {
+          req.onupgradeneeded?.({ target: req });
+          req.onsuccess?.({ target: req });
+        } catch (err) {
+          req.error = err;
+          req.onerror?.({ target: req });
+        }
+      });
+      return req;
+    },
+  };
+  return stores;
+}
+
+describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 模式）', () => {
+  beforeEach(() => {
+    setupDom('https://miyu.example/');
+    mod.modalStack.length = 0;
+    globalThis.__SC_TEST__.failImports.clear();
+    globalThis.__SC_TEST__.sidebarCalls = [];
+    delete globalThis.indexedDB;
+    delete globalThis.sessionStorage;
+    delete globalThis.localStorage;
+  });
+
+  it('manifest.json 包含 4 个回收站设置项且默认值与范围符合规范', () => {
+    assert.equal(manifest.settings.trash_mode.type, 'enum');
+    assert.deepEqual(manifest.settings.trash_mode.values, ['browser', 'service']);
+    assert.equal(manifest.settings.trash_mode.default, 'browser');
+    assert.equal(manifest.settings.trash_service_url.type, 'string');
+    assert.equal(manifest.settings.trash_service_url.default, 'http://127.0.0.1:18731');
+    assert.equal(manifest.settings.trash_service_token.type, 'string');
+    assert.equal(manifest.settings.trash_service_token.default, '');
+    assert.equal(manifest.settings.trash_max_items.type, 'integer');
+    assert.equal(manifest.settings.trash_max_items.default, 20);
+    assert.equal(manifest.settings.trash_max_items.min, 1);
+    assert.equal(manifest.settings.trash_max_items.max, 200);
+  });
+
+  it('sidebar.actions 挂载回收站 SVG 按钮并在卸载时完整清理', async () => {
+    const slotMounts = [];
+    let unmounted = false;
+    const ctx = makeCtx({
+      slots: {
+        mount(slot, spec) {
+          slotMounts.push({ slot, spec });
+          if (slot === 'sidebar.actions') {
+            const el = spec.render();
+            document.body.append(el);
+            return () => {
+              unmounted = true;
+              el.remove();
+            };
+          }
+          return () => {};
+        },
+      },
+    });
+
+    realMod.apply(ctx);
+    await flush(20);
+
+    const trashMount = slotMounts.find((m) => m.slot === 'sidebar.actions');
+    assert.ok(trashMount, '应挂载到 sidebar.actions');
+    const btn = document.body.querySelector('[data-sc-trash-btn="1"]');
+    assert.ok(btn, '应渲染回收站按钮');
+    assert.equal(btn.getAttribute('aria-label'), '会话回收站');
+    assert.equal(btn.title, '会话回收站');
+    assert.ok(btn.querySelector('svg'), '按钮内应包含内联 SVG 图标');
+
+    ctx.dispose();
+    assert.equal(unmounted, true, '卸载时应调用 slots.mount 返回的清理函数');
+    assert.equal(document.body.querySelector('[data-sc-trash-btn="1"]'), null, '卸载后按钮应从 DOM 移除');
+  });
+
+  it('browser 模式：删前静默导出备份到 IndexedDB、按 trash_max_items 淘汰旧条目，并支持分块 session.import 恢复', async () => {
+    setupMockIndexedDb();
+    globalThis.sessionStorage = {
+      getItem: (k) => (k === 'miyu.web.session' ? JSON.stringify({ token: 'tok-web-1' }) : null),
+    };
+    const origFetch = globalThis.fetch;
+    const zipBytes = new Uint8Array([80, 75, 3, 4, 1, 2, 3, 4]);
+    const exportRequests = [];
+    globalThis.fetch = async (url, init = {}) => {
+      exportRequests.push({ url, init });
+      if (String(url).endsWith('/export')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ url: '/download/s-export.zip' }),
+        };
+      }
+      if (String(url).includes('/download/s-export.zip')) {
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => zipBytes.buffer.slice(0),
+        };
+      }
+      return { ok: false, status: 404 };
+    };
+
+    try {
+      const ctx = makeCtx({
+        config: { ask: false, trash_mode: 'browser', trash_max_items: 2 },
+      });
+      realMod.apply(ctx);
+      await flush(20);
+
+      const sidebar = new Sidebar();
+      await sidebar.removeAll(['s1']);
+      await flush(5);
+      await sidebar.removeAll(['s2']);
+      await flush(5);
+      await sidebar.removeAll(['s3']);
+      await flush(10);
+
+      assert.equal(globalThis.__SC_TEST__.sidebarCalls.length, 3, '原删除应正常执行 3 次');
+      assert.ok(exportRequests.some((r) => r.init?.headers?.Authorization === 'Bearer tok-web-1'), '应携带 web token 请求 /export');
+
+      const items = await mod.listBrowserTrash();
+      assert.equal(items.length, 2, '超出 trash_max_items=2 时应自动淘汰最旧条目');
+      assert.deepEqual(items.map((x) => x.sessionId), ['s3', 's2']);
+
+      const uploadedChunks = [];
+      const restoreCtx = makeCtx({
+        core: {
+          request: async (op, payload) => {
+            restoreCtx._coreCalls.push({ op, payload });
+            if (op === 'blob.open') return { upload: 'up-1' };
+            if (op === 'blob.write') {
+              uploadedChunks.push(payload);
+              return { ok: true };
+            }
+            if (op === 'blob.close') return { blob: 'blob-zip-1' };
+            if (op === 'session.import') return { ok: true, session: 's3-restored' };
+            return {};
+          },
+        },
+      });
+      await mod.restoreBrowserTrashItem(restoreCtx, items[0].id);
+      assert.ok(uploadedChunks.length >= 1, '应通过 blob.write 上传 base64 分块');
+      assert.equal(uploadedChunks[0].upload, 'up-1');
+      assert.equal(Buffer.from(uploadedChunks[0].data, 'base64').length, zipBytes.length);
+      assert.ok(
+        restoreCtx._coreCalls.some((c) => c.op === 'session.import' && c.payload?.blob === 'blob-zip-1'),
+        '应调用 session.import 还原会话',
+      );
+      const after = await mod.listBrowserTrash();
+      assert.equal(after.length, 1, '恢复成功后应从浏览器回收站移除该条目');
+      ctx.dispose();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('browser 模式：无 token 或 /export 不支持时优雅跳过备份不阻断原删除', async () => {
+    setupMockIndexedDb();
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({ ok: false, status: 404 });
+    try {
+      const ctx = makeCtx({ config: { ask: false, trash_mode: 'browser' } });
+      realMod.apply(ctx);
+      await flush(20);
+
+      const sidebar = new Sidebar();
+      const res = await sidebar.removeAll(['s-no-token']);
+      assert.equal(res, 'sidebar-deleted');
+      const items = await mod.listBrowserTrash();
+      assert.equal(items.length, 0);
+      ctx.dispose();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('service 模式：支持列表、恢复、彻底删除，以及 401/断连提示与一键切回 browser 模式', async () => {
+    const origFetch = globalThis.fetch;
+    let scenario = 'ok';
+    let serviceItems = [
+      { id: 'srv-1', title: '系统回收会话 1', deletedAt: 1700000000000, size: 2048, turns: 6 },
+      { id: 'srv-2', title: '系统回收会话 2', deletedAt: 1699999000000, size: 1024, turns: 2 },
+    ];
+    const fetchCalls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      fetchCalls.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers ?? {} });
+      if (scenario === 'disconnect') throw new TypeError('Failed to fetch');
+      if (scenario === 'unauth') return { ok: false, status: 401, text: async () => '' };
+      if (String(url).endsWith('/trash') && (init.method ?? 'GET') === 'GET') {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ items: serviceItems }) };
+      }
+      if (String(url).endsWith('/trash/srv-1/restore') && init.method === 'POST') {
+        serviceItems = serviceItems.filter((x) => x.id !== 'srv-1');
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      if (String(url).endsWith('/trash/srv-2') && init.method === 'DELETE') {
+        serviceItems = serviceItems.filter((x) => x.id !== 'srv-2');
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      return { ok: false, status: 404, text: async () => '' };
+    };
+
+    try {
+      const savedConfigs = [];
+      const ctx = makeCtx({
+        config: {
+          trash_mode: 'service',
+          trash_service_url: 'http://127.0.0.1:18731',
+          trash_service_token: 'secret-tok',
+        },
+        packages: {
+          set: async (_id, patch) => {
+            savedConfigs.push(patch);
+          },
+        },
+      });
+      const live = makeLive();
+      mod.openTrash(ctx, live);
+      await flush(20);
+
+      assert.equal(fetchCalls[0].headers.Authorization, 'Bearer secret-tok', '服务模式应附带 Bearer Token');
+      const listItems = document.body.querySelectorAll('.sc-trash-item');
+      assert.equal(listItems.length, 2);
+      assert.equal(listItems[0].querySelector('.sc-trash-item-title').textContent, '系统回收会话 1');
+
+      // 测试输入法 isComposing 时按 Esc 不误关，普通 Esc 才关闭
+      document.dispatchEvent({ type: 'keydown', key: 'Escape', isComposing: true });
+      assert.ok(document.body.querySelector('.sc-trash'), 'isComposing 时 Esc 不应关闭回收站弹窗');
+
+      // 点击恢复
+      const restoreBtn = listItems[0].querySelectorAll('button')[0];
+      restoreBtn.click();
+      await flush(20);
+      assert.ok(fetchCalls.some((c) => c.url.endsWith('/trash/srv-1/restore') && c.method === 'POST'));
+      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('请刷新会话列表或页面查看'));
+
+      // 点击彻底删除第二条
+      const remainingItems = document.body.querySelectorAll('.sc-trash-item');
+      assert.equal(remainingItems.length, 1);
+      const purgeBtn = remainingItems[0].querySelectorAll('button')[1];
+      purgeBtn.click();
+      await flush(20);
+      assert.ok(fetchCalls.some((c) => c.url.endsWith('/trash/srv-2') && c.method === 'DELETE'));
+      assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 0);
+
+      // 401 鉴权失败与一键切回浏览器模式
+      scenario = 'unauth';
+      const refreshBtn = document.body.querySelector('.sc-trash-head-actions').querySelectorAll('button')[1];
+      refreshBtn.click();
+      await flush(20);
+      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('HTTP 401'));
+      const switchBackBtn = document.body.querySelector('.sc-trash-alert').querySelector('button');
+      assert.ok(switchBackBtn, '401 时应提供一键切回浏览器回收站按钮');
+
+      // 断连提示包含 node bridge/trash-bridge.mjs 指引
+      scenario = 'disconnect';
+      refreshBtn.click();
+      await flush(20);
+      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('无法连接到回收站服务'));
+      assert.equal(document.body.querySelector('.sc-trash-cmd').textContent, 'node bridge/trash-bridge.mjs');
+
+      // 点击一键切回浏览器模式
+      setupMockIndexedDb();
+      document.body.querySelector('.sc-trash-alert').querySelector('button').click();
+      await flush(20);
+      assert.ok(savedConfigs.some((p) => p?.config?.trash_mode === 'browser'));
+      assert.equal(document.body.querySelector('.sc-trash-badge').textContent, '浏览器回收站');
+
+      document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+      assert.equal(document.body.querySelector('.sc-trash'), null);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

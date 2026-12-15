@@ -567,3 +567,220 @@
     animation-duration: 0.01ms;
   }
 }
+
+/* —— 左下角 sidebar.actions 回收站入口按钮与弹窗 —— */
+
+.sc-trash-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-8, 8px);
+  background: transparent;
+  color: var(--text-soft, color-mix(in srgb, var(--text, currentColor) 68%, transparent));
+  cursor: pointer;
+  transition: background-color calc(0.14s * var(--motion-scale, 1)) ease,
+    color calc(0.14s * var(--motion-scale, 1)) ease;
+}
+
+.sc-trash-btn:hover {
+  background: color-mix(in srgb, var(--text, currentColor) 8%, transparent);
+  color: var(--text, inherit);
+}
+
+.sc-trash-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #2563eb) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.sc-trash-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+}
+
+.sc-trash {
+  position: fixed;
+  inset: 0;
+  z-index: 97;
+  display: grid;
+  place-items: center;
+  padding: clamp(12px, 4vw, calc(24px * var(--space, 1)));
+  overflow-y: auto;
+  background: var(--scrim, rgb(28 24 18 / 32%));
+  animation: sc-fade-in var(--motion-in, 0.16s) var(--ease-out, ease-out) both;
+}
+
+.sc-trash-card {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: calc(10px * var(--space, 1));
+  box-sizing: border-box;
+  width: min(560px, 100%);
+  min-width: 0;
+  max-height: min(82vh, calc(100vh - 40px));
+  max-height: min(85dvh, calc(100dvh - 32px));
+  padding: calc(18px * var(--space, 1));
+  border: 1px solid var(--line, transparent);
+  border-radius: var(--r-14, 14px);
+  background: var(--surface, #fff);
+  color: var(--text, inherit);
+  box-shadow: var(--card-shadow, 0 16px 40px rgb(0 0 0 / 18%));
+  animation: sc-pop-in var(--motion-in, 0.16s) var(--ease-out, ease-out) both;
+}
+
+.sc-trash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8px * var(--space, 1));
+  min-width: 0;
+}
+
+.sc-trash-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8px * var(--space, 1));
+  min-width: 0;
+}
+
+.sc-trash-title {
+  font-weight: 600;
+}
+
+.sc-trash-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: calc(2px * var(--space, 1)) calc(8px * var(--space, 1));
+  border: 1px solid var(--line, color-mix(in srgb, var(--text, currentColor) 18%, transparent));
+  border-radius: var(--r-pill, 999px);
+  color: var(--text-soft, color-mix(in srgb, currentColor 72%, transparent));
+  font-size: calc(11.5px * var(--text-scale, 1));
+  line-height: 1.4;
+}
+
+.sc-trash-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6px * var(--space, 1));
+}
+
+.sc-trash-head-actions .sc-btn {
+  min-height: 28px;
+  padding: calc(4px * var(--space, 1)) calc(10px * var(--space, 1));
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.sc-trash-status {
+  min-width: 0;
+}
+
+.sc-trash-status[hidden] {
+  display: none;
+}
+
+.sc-trash-alert {
+  display: grid;
+  gap: calc(8px * var(--space, 1));
+  padding: calc(10px * var(--space, 1));
+  border: 1px solid var(--line, color-mix(in srgb, var(--text, currentColor) 16%, transparent));
+  border-radius: var(--r-8, 8px);
+  background: color-mix(in srgb, var(--text, currentColor) 4%, transparent);
+}
+
+.sc-trash-alert.is-error {
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 45%, transparent);
+}
+
+.sc-trash-cmd {
+  display: block;
+  padding: calc(6px * var(--space, 1)) calc(8px * var(--space, 1));
+  border-radius: var(--r-8, 8px);
+  background: color-mix(in srgb, var(--text, currentColor) 6%, transparent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: calc(12px * var(--text-scale, 1));
+  overflow-wrap: anywhere;
+}
+
+.sc-trash-body {
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sc-trash-list {
+  display: grid;
+  gap: calc(8px * var(--space, 1));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sc-trash-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8px * var(--space, 1));
+  padding: calc(10px * var(--space, 1));
+  border: 1px solid var(--line, color-mix(in srgb, var(--text, currentColor) 16%, transparent));
+  border-radius: var(--r-8, 8px);
+  background: color-mix(in srgb, var(--text, currentColor) 2%, transparent);
+}
+
+.sc-trash-item-main {
+  display: grid;
+  gap: calc(2px * var(--space, 1));
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.sc-trash-item-title {
+  font-size: calc(13.5px * var(--text-scale, 1));
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sc-trash-item-meta {
+  color: var(--text-soft, color-mix(in srgb, currentColor 68%, transparent));
+  font-size: calc(12px * var(--text-scale, 1));
+  overflow-wrap: anywhere;
+}
+
+.sc-trash-item-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6px * var(--space, 1));
+}
+
+.sc-trash-item-actions .sc-btn {
+  min-height: 28px;
+  padding: calc(4px * var(--space, 1)) calc(10px * var(--space, 1));
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.sc-trash-empty {
+  padding: calc(20px * var(--space, 1)) calc(8px * var(--space, 1));
+  text-align: center;
+}
+
+.sc-trash-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-trash,
+  .sc-trash-card {
+    animation-duration: 0.01ms;
+  }
+}
