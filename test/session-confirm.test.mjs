@@ -333,6 +333,7 @@ globalThis.__SC_TEST__ = {
   sidebarCalls: [],
   sessionsCalls: [],
   projectCalls: [],
+  deleteCurrentCalls: [],
 };
 
 class Sidebar {
@@ -348,13 +349,27 @@ class SessionsPage {
   }
 }
 class App {
-  constructor(indexFn = () => [], projectsMap = new Map()) {
+  constructor(indexFn = () => [], projectsMap = new Map(), opts = {}) {
+    this.current = opts.current ?? null;
     this.store = {
       index: { all: indexFn },
       projects: { get: (id) => projectsMap.get(id) },
+      sessions: opts.sessions ?? new Map(),
+      conn: opts.conn ?? { request: async () => ({}) },
+      leaving() {},
+      drop() {},
+    };
+    this.desks = { drop() {} };
+    this.descendants = () => [];
+    this.newSession = () => {
+      this.current = null;
     };
     this.composerSays = [];
     this.composer = { say: (m) => this.composerSays.push(m) };
+  }
+  async deleteCurrent() {
+    globalThis.__SC_TEST__.deleteCurrentCalls.push(this.current);
+    return 'current-deleted';
   }
   async deleteProject(projectId) {
     globalThis.__SC_TEST__.projectCalls.push(projectId);
@@ -980,5 +995,156 @@ describe('d. v0.4.8+ 核心契约', () => {
     } finally {
       console.warn = origWarn;
     }
+  });
+});
+
+describe('e. /delete (App.deleteCurrent) 拦截与后台回顾', () => {
+  beforeEach(() => {
+    setupDom();
+    mod.modalStack.length = 0;
+    globalThis.__SC_TEST__.failImports.clear();
+    globalThis.__SC_TEST__.deleteCurrentCalls = [];
+  });
+
+  it('无当前会话、皮肤样张或 gone 会话时直接透传原生 deleteCurrent，不弹确认框', async () => {
+    const ctx = makeCtx();
+    realMod.apply(ctx);
+    await flush(20);
+
+    const appEmpty = new App(() => [], new Map(), { current: null });
+    assert.equal(await appEmpty.deleteCurrent(), 'current-deleted');
+
+    const appGallery = new App(() => [], new Map(), { current: 'gallery:skin' });
+    assert.equal(await appGallery.deleteCurrent(), 'current-deleted');
+
+    const sessions = new Map([['s-gone', { gone: true }]]);
+    const appGone = new App(() => [], new Map(), { current: 's-gone', sessions });
+    assert.equal(await appGone.deleteCurrent(), 'current-deleted');
+
+    assert.deepEqual(globalThis.__SC_TEST__.deleteCurrentCalls, [null, 'gallery:skin', 's-gone']);
+    assert.equal(document.body.querySelector('.sc-overlay'), null, '透传场景不应弹出确认框');
+    ctx.dispose();
+  });
+
+  it('弹出确认框后点击取消不删除会话', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [{ id: 'kb1', name: '库1' }] } : {}) },
+    });
+    realMod.apply(ctx);
+    await flush(20);
+
+    const app = new App(() => [], new Map(), { current: 's-cancel' });
+    const pDel = app.deleteCurrent();
+    await flush(10);
+
+    const cancelBtn = document.body.querySelector('.sc-btn');
+    assert.ok(cancelBtn, '应弹出确认框');
+    cancelBtn.click();
+
+    const res = await pDel;
+    assert.equal(res, undefined);
+    assert.equal(globalThis.__SC_TEST__.deleteCurrentCalls.length, 0);
+    ctx.dispose();
+  });
+
+  it('关闭回顾开关时直接调用原生 deleteCurrent，不导出不调模型不写库', async () => {
+    const ctx = makeCtx({
+      core: { request: async (op) => (op === 'kb.list' ? { bases: [{ id: 'kb1', name: '库1' }] } : {}) },
+    });
+    realMod.apply(ctx);
+    await flush(20);
+
+    const app = new App(() => [], new Map(), { current: 's-direct' });
+    const pDel = app.deleteCurrent();
+    await flush(10);
+
+    const switchBtn = document.body.querySelector('.sc-switch');
+    assert.equal(switchBtn.getAttribute('aria-checked'), 'false');
+    const delBtn = document.body.querySelector('.sc-danger');
+    delBtn.click();
+
+    const res = await pDel;
+    assert.equal(res, 'current-deleted');
+    assert.deepEqual(globalThis.__SC_TEST__.deleteCurrentCalls, ['s-direct']);
+    assert.equal(ctx._modelCalls.length, 0);
+    assert.ok(!ctx._coreCalls.some((c) => c.op === 'session.export' || c.op === 'kb.add'));
+    ctx.dispose();
+  });
+
+  it('开启回顾开关后走后台队列，写库成功后再执行真正删除', async () => {
+    let releaseModel;
+    const modelGate = new Promise((r) => {
+      releaseModel = r;
+    });
+    const ctx = makeCtx({
+      core: {
+        request: async (op, payload) => {
+          ctx._coreCalls.push({ op, payload });
+          if (op === 'kb.list') return { bases: [{ id: 'kb1', name: '库1' }] };
+          if (op === 'session.export') return { text: 'user: hello\nassistant: world' };
+          if (op === 'model.call') {
+            ctx._modelCalls.push(payload);
+            await modelGate;
+            return { text: '# 回顾\n\n完成。' };
+          }
+          if (op === 'kb.create') return { base: { id: 'kb-new', name: payload?.name ?? '新库' } };
+          if (op === 'blob.put') return { blob: 'blob-1' };
+          if (op === 'kb.add') return { ok: true, path: 'summaries/s-review.md' };
+          return {};
+        },
+      },
+    });
+    try {
+      realMod.apply(ctx);
+      await flush(20);
+
+      const app = new App(() => [], new Map(), { current: 's-review' });
+      const pDel = app.deleteCurrent();
+      await flush(10);
+
+      const switchBtn = document.body.querySelector('.sc-switch');
+      switchBtn.click();
+      assert.equal(switchBtn.getAttribute('aria-checked'), 'true');
+
+      const delBtn = document.body.querySelector('.sc-danger');
+      delBtn.click();
+      const res = await pDel;
+      assert.equal(res, undefined, '入队后应立即关闭确认框并返回');
+      await flush(10);
+
+      assert.equal(globalThis.__SC_TEST__.deleteCurrentCalls.length, 0, '回顾未完成前绝不调用原生 deleteCurrent');
+      assert.ok(document.body.querySelector('.sc-strip'), '应显示左下角后台进度小条');
+
+      // 回顾仍在运行中时重复触发 /delete 应被排队拦截
+      const dupRes = await app.deleteCurrent();
+      assert.equal(dupRes, undefined);
+      assert.equal(document.body.querySelector('.sc-overlay'), null, '排队中的会话不应再弹确认框');
+
+      releaseModel();
+      await flush(30);
+
+      assert.equal(ctx._modelCalls.length, 1);
+      assert.ok(ctx._coreCalls.some((c) => c.op === 'kb.add'), '应已写入知识库');
+      assert.deepEqual(globalThis.__SC_TEST__.deleteCurrentCalls, ['s-review'], '回顾写库成功后才应调用原生 deleteCurrent');
+    } finally {
+      ctx.dispose();
+    }
+  });
+
+  it('停用扩展时完整还原 App.prototype.deleteCurrent', async () => {
+    const origDeleteCurrent = App.prototype.deleteCurrent;
+    const ctx = makeCtx();
+    realMod.apply(ctx);
+    await flush(20);
+
+    assert.notEqual(App.prototype.deleteCurrent, origDeleteCurrent, '启用后应已包装 App.prototype.deleteCurrent');
+    ctx.dispose();
+    assert.equal(App.prototype.deleteCurrent, origDeleteCurrent, '停用后应还原为原始 deleteCurrent');
+
+    const app = new App(() => [], new Map(), { current: 's-after-dispose' });
+    const res = await app.deleteCurrent();
+    assert.equal(res, 'current-deleted');
+    assert.deepEqual(globalThis.__SC_TEST__.deleteCurrentCalls, ['s-after-dispose']);
+    assert.equal(document.body.querySelector('.sc-overlay'), null);
   });
 });

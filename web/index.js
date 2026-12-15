@@ -1,6 +1,6 @@
 // @ts-check
-// 这个文件干什么：给网页界面里删会话的三处入口套一层「确认 + 后台回顾」。
-// 左栏 Sidebar.removeAll、「全部会话」那一页 SessionsPage.remove、删项目 App.deleteProject 被包住：
+// 这个文件干什么：给网页界面里删会话的四处入口套一层「确认 + 后台回顾」。
+// 左栏 Sidebar.removeAll、「全部会话」那一页 SessionsPage.remove、删项目 App.deleteProject、聊天框 /delete（App.deleteCurrent）被包住：
 // 开关开着，会话先弹一个自己画的框：框里第一行是「删除前先回顾」开关，默认关着，
 // 打开后下面选回顾写进哪个知识库（项目本身已有内置确认，有可写库时不再弹）。关掉开关就隐藏「回顾到」，点删除直接删，
 // 不导出、不调模型、不写库，也不建后台任务；关掉时选好的库留着，再打开还是那个库。
@@ -14,7 +14,7 @@
 // 停用、卸载时把原型方法、按键监听、还挂着的框、小条和预览都收回。
 // 设置（开关、默认库、模型档位）挂在「设置 → 软件包 → 本包」那一页，也有独立的一页，用自己画的下拉顶掉清单自动画的行。
 
-/** 三个删除入口（网页里的类、方法）；只动态 import 这些文件，不改网页自己的模块和 DOM。
+/** 四个删除入口（网页里的类、方法）；只动态 import 这些文件，不改网页自己的模块和 DOM。
  * 浏览器 HTTP(S) 环境下由 `urlOf` 基于 `document.baseURI` 解析（同宿主 `index.html` / `app.js`，与包挂载层级深度无关，兼容子路径反代）；
  * 离线 Node 单测环境自动回退基于 `import.meta.url` 退三层。 */
 const ENTRIES = [
@@ -22,7 +22,12 @@ const ENTRIES = [
   { path: 'src/ui/sessions-page.js', name: 'SessionsPage', method: 'remove' },
   // 删项目会自己算要删哪些会话、直接调 sidebar.on.removeMany，绕过上面两处；项目本身已经有内置确认，这里只回顾、不再弹确认框
   { path: 'src/ui/app.js', name: 'App', method: 'deleteProject', project: true },
+  // 聊天输入框 `/delete` 命令会调 App.deleteCurrent，直接发 session.delete、不经过 Sidebar 或 SessionsPage
+  { path: 'src/ui/app.js', name: 'App', method: 'deleteCurrent', current: true },
 ];
+
+/** 宿主皮肤样张的虚拟会话编号（只存在前端预览里，核心没有这个会话） */
+const GALLERY = 'gallery:skin';
 
 /** 原型方法上打的记号：同一个页面里万一加载两次，不叠第二层 */
 const MARK = Symbol.for('miyu.session-confirm.wrapped');
@@ -729,7 +734,7 @@ function askOn(ctx) {
 
 /**
  * 包装单个删除入口：失败只记诊断并交回 `{ok: false, shortWhy}`，不阻塞兄弟入口；扩展卸载时立即中断在途诊断 fetch。
- * @param {any} ctx @param {any} live @param {{path: string, name: string, method: string, project?: boolean}} entry
+ * @param {any} ctx @param {any} live @param {{path: string, name: string, method: string, project?: boolean, current?: boolean}} entry
  * @returns {Promise<{ok: boolean, shortWhy?: string}>}
  */
 async function wrapOneEntry(ctx, live, entry) {
@@ -797,6 +802,43 @@ async function wrapOneEntry(ctx, live, entry) {
         }
         return startProject(ctx, live, ids, this, args, original);
       }
+      if (entry.current) {
+        const id = typeof this?.current === 'string' ? this.current : '';
+        // 还没开的新会话、皮肤样张或已经消失的会话：直接透传原方法，保留宿主 nothing_to_delete 提示或静默返回
+        if (!id || id === GALLERY || this?.store?.sessions?.get?.(id)?.gone) {
+          return original.apply(this, args);
+        }
+        // 正在排队/等待确认/后台回顾中：提示不要重复删
+        if (activeIds(live).has(id)) {
+          try {
+            hintStrip(ctx, live, ctx.text('archive.strip.busy_hint'));
+          } catch (err) {
+            warn(ctx, ctx.text('warn.strip_failed', { why: why(err) }));
+          }
+          return undefined;
+        }
+        const runCurrent = async () => {
+          if (this?.current === id || typeof this?.store?.conn?.request !== 'function') {
+            return original.apply(this, args);
+          }
+          // 回顾期间用户切到别的会话了：定点删当初那个 id，避免原 deleteCurrent 误删新切到的会话
+          if (this.store?.sessions?.get?.(id)?.gone) return undefined;
+          const kids = typeof this.descendants === 'function' ? this.descendants(id) : [];
+          for (const kid of [id, ...kids]) this.store.leaving?.(kid);
+          try {
+            await this.store.conn.request('session.delete', { session: id });
+          } catch (err) {
+            for (const kid of [id, ...kids]) this.store.leaving?.(kid, false);
+            throw err;
+          }
+          for (const kid of kids) this.store.drop?.(kid);
+          this.store.drop?.(id);
+          if (this.current === id || kids.includes(this.current ?? '')) this.newSession?.();
+          for (const gone of [id, ...kids]) this.desks?.drop?.(gone);
+          return undefined;
+        };
+        return askAndStart(ctx, live, [id], runCurrent);
+      }
       const raw = Array.isArray(args[0]) ? args[0] : null;
       if (!raw || !raw.length) return original.apply(this, args);
       const wanted = [...new Set(raw.filter(Boolean))];
@@ -835,7 +877,7 @@ async function wrapOneEntry(ctx, live, entry) {
 }
 
 /**
- * 并发导入并包装三个删除入口：单处慢或挂不影响其余入口；若三个入口全部挂载失败，显式告警提醒用户一次。
+ * 并发导入并包装四个删除入口：单处慢或挂不影响其余入口；若全部入口都挂载失败，显式告警提醒用户一次。
  * @param {any} ctx @param {any} live
  */
 async function wrapEntries(ctx, live) {
@@ -853,7 +895,7 @@ async function wrapEntries(ctx, live) {
     }
   }
   if (okCount === 0 && ENTRIES.length > 0 && !live.closed) {
-    const msg = ctx.text('warn.entries_failed', { why: reasons.join('; ') || '0/3' });
+    const msg = ctx.text('warn.entries_failed', { why: reasons.join('; ') || `0/${ENTRIES.length}` });
     warn(ctx, msg);
     if (!sayComposer(ctx, msg)) {
       try {
