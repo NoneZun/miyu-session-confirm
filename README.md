@@ -2,7 +2,7 @@
 
 删除会话之前先问一句，需要时把对话回顾成 Markdown 文章写进知识库，写成功后再删除。
 
-这是 [Miyu](https://github.com/miyu-agent) 网页界面的挂载包（`v0.4.8`），不改本体；支持懒依赖 `composer~`（无该宿主能力时也能正常运行）。
+这是 [Miyu](https://github.com/miyu-agent) 网页界面的挂载包（`v0.4.9`），不改本体；支持懒依赖 `composer~`（无该宿主能力时也能正常运行）。
 
 ## 做什么
 

@@ -8,7 +8,7 @@
 # 开关和回顾设置都在「设置 → 软件包 → 删除会话前再确认并回顾」（或「设置 → 删除会话」）里改；支持懒依赖 composer~。
 
 [package]
-version = "0.4.8"
+version = "0.4.9"
 miyu = "2026.12.0"
 name = { en = "Confirm and recap before deleting a session", zh = "删除会话前再确认并回顾", ja = "会話を削除する前に確認して振り返る" }
 summary = { en = "Asks before a session is deleted, then recaps it in the background into a knowledge base and deletes it only on success", zh = "删会话之前先问一句，确认后在后台把会话回顾成文章写进知识库，写成功才删；进度显示在左下角小条上", ja = "会話を削除する前に尋ね、確認後はバックグラウンドで記事にまとめて知識ベースへ保存し、成功したときだけ削除します" }
