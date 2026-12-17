@@ -2822,21 +2822,32 @@ async function archive(ctx, ids, choice, hooks = {}) {
         // 进度画不出来不耽误回顾
       }
       try {
-        hooks.onPhase?.('export', id);
-      } catch {
-        // 同上
-      }
-      const record = await readRecord(ctx, id, canceled, signal);
-      if (canceled()) return { ok: false, key: 'canceled' };
-      if (!record.ok) return record;
-      try {
         hooks.onPhase?.('summary', id);
       } catch {
         // 同上
       }
-      const made = await summarize(ctx, id, record, tier, signal, isAuto ? autoBases : null);
+      const recapped = await recapSession(ctx, id, signal);
       if (canceled()) return { ok: false, key: 'canceled' };
-      if (!made.ok) return made;
+      if (!recapped.ok) return recapped;
+      /** @type {{ok: true, text: string, title: string, partial: boolean, route?: {action: 'existing'|'new', kbId?: string, kbName?: string, kbDesc?: string}}} */
+      let made = {
+        ok: true,
+        text: formatRecapNote(recapped.title, recapped.text),
+        title: recapped.title,
+        partial: false,
+      };
+      if (isAuto) {
+        const classified = await classifyKb(ctx, recapped.title, recapped.text, autoBases, tier, signal);
+        if (canceled()) return { ok: false, key: 'canceled' };
+        made = {
+          ok: true,
+          title: classified.title || recapped.title,
+          text: formatRecapNote(classified.title || recapped.title, recapped.text),
+          partial: false,
+          route: classified.route,
+        };
+      }
+      const record = { partial: false };
       try {
         hooks.onPhase?.('write', id);
       } catch {
@@ -2936,6 +2947,67 @@ async function readRecord(ctx, id, canceled = () => false, signal = null) {
   const text = typeof got?.text === 'string' ? got.text : '';
   if (!text.trim()) return { ok: false, key: 'export_empty' };
   return { ok: true, text, partial };
+}
+
+/**
+ * 直接复用 Miyu 核心自带的 `session.recap` 获取精简回顾（1–3 句，核心自带缓存）。
+ * @param {any} ctx @param {string} id @param {AbortSignal|null} [signal]
+ * @returns {Promise<{ok: true, text: string, title: string, cached: boolean}|{ok: false, key: string}>}
+ */
+async function recapSession(ctx, id, signal = null) {
+  const title = titleOf(ctx, id);
+  const got = await callCore(ctx, 'session.recap', { session: id }, timeoutMs(ctx), signal);
+  const text = typeof (/** @type {any} */ (got))?.text === 'string' ? /** @type {any} */ (got).text.trim() : '';
+  if (!text) return { ok: false, key: 'empty_summary' };
+  return { ok: true, text, title, cached: Boolean((/** @type {any} */ (got))?.cached) };
+}
+
+/**
+ * 把原生 `session.recap` 短文本整理为干净的 Markdown 笔记。
+ * @param {string} title @param {string} text
+ */
+function formatRecapNote(title, text) {
+  const heading = String(title ?? '').trim();
+  const body = String(text ?? '').trim();
+  return heading ? `# ${heading}\n\n${body}` : body;
+}
+
+/**
+ * AI 自动归类模式下的轻量路由请求：仅发送简短回顾文本和可写库清单，决定归入已有库还是新建主题库。
+ * 分类调用失败或输出无法解析时安全回退为 `{ action: 'new' }`，不阻断回顾写库。
+ * @param {any} ctx @param {string} title @param {string} recap @param {{id: string, name: string, description?: string}[]} bases
+ * @param {string} tier @param {AbortSignal|null} [signal]
+ * @returns {Promise<{title: string, route: {action: 'existing'|'new', kbId?: string, kbName?: string, kbDesc?: string}}>}
+ */
+async function classifyKb(ctx, title, recap, bases, tier, signal = null) {
+  const userText = ctx.text('archive.route_user', {
+    bases: bases.length
+      ? bases.map((b) => `- id: ${b.id} | name: ${b.name}${b.description ? ` | desc: ${b.description}` : ''}`).join('\n')
+      : ctx.text('archive.kb_list_empty'),
+    title: title || ctx.text('ask.unknown'),
+    recap,
+  });
+  /** @type {any} */
+  const params = {
+    purpose: 'session-archive',
+    messages: [
+      { role: 'system', text: ctx.text('archive.route_system') },
+      { role: 'user', text: userText },
+    ],
+  };
+  if (tier) params.model = tier;
+  else params.use = 'chat';
+  try {
+    const answer = await callCore(ctx, 'model.call', params, timeoutMs(ctx), signal);
+    const raw = typeof (/** @type {any} */ (answer))?.text === 'string' ? /** @type {any} */ (answer).text.trim() : '';
+    const cleaned = raw ? stripOuterMarkdownFence(raw) : '';
+    if (!cleaned) return { title, route: { action: 'new' } };
+    const parsed = parseAutoRoute(`${cleaned}\n---\n`, bases, title);
+    return { title: parsed.title || title, route: parsed.route };
+  } catch (err) {
+    if (signal?.aborted || reasonOf(err) === 'canceled') throw err;
+    return { title, route: { action: 'new' } };
+  }
 }
 
 /**

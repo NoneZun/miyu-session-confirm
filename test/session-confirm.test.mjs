@@ -490,6 +490,7 @@ function makeCtx(overrides = {}) {
         coreCalls.push({ op, payload });
         if (op === 'kb.list') return { bases: [] };
         if (op === 'session.export') return { text: 'user: hi\nassistant: hello' };
+        if (op === 'session.recap') return { text: '看了皮肤变量表，改了圆角和间距，测试通过。', cached: false };
         if (op === 'model.call') {
           modelCalls.push(payload);
           return { text: '# 总结\n\n内容完整。' };
@@ -960,6 +961,14 @@ describe('d. v0.4.8+ 核心契约', () => {
       core: {
         request: async (op, params) => {
           if (op === 'session.export') return { text: 'some conversation' };
+          if (op === 'session.recap') {
+            return {
+              text: params.session === 's1-abcdef'
+                ? '补齐右栏回收站卡片水平 12px 内边距并跑通测试。'
+                : '整理了 niri 工作区切换快捷键配置。',
+              cached: params.session === 's1-abcdef',
+            };
+          }
           if (op === 'model.call') {
             callIdx += 1;
             if (callIdx === 1) {
@@ -970,10 +979,6 @@ describe('d. v0.4.8+ 核心契约', () => {
                   'KB_NAME:',
                   'KB_DESC:',
                   'DOC_TITLE: 右栏卡片内边距修复',
-                  '---',
-                  '# 右栏卡片内边距修复',
-                  '',
-                  '> 一句话结论：补齐水平 12px 内边距。',
                 ].join('\n'),
               };
             }
@@ -984,10 +989,6 @@ describe('d. v0.4.8+ 核心契约', () => {
                 'KB_NAME: Arch Linux',
                 'KB_DESC: Arch 与 niri 桌面配置笔记',
                 'DOC_TITLE: niri 快捷键配置',
-                '---',
-                '# niri 快捷键配置',
-                '',
-                '> 一句话结论：整理了工作区切换快捷键。',
               ].join('\n'),
             };
           }
@@ -1021,6 +1022,7 @@ describe('d. v0.4.8+ 核心契约', () => {
     assert.equal(created[0].description, 'Arch 与 niri 桌面配置笔记');
     assert.equal(added[1].kb, created[0].kb);
     assert.match(added[1].path, /^summaries\/\d{4}-\d{2}-\d{2}-niri-快捷键配置\.md$/);
+    assert.equal(callIdx, 2);
   });
 
   it('读库失败时禁用回顾开关并显示 list_failed 提示，仍可直接删除或取消', async () => {
@@ -1158,6 +1160,7 @@ describe('e. /delete (App.deleteCurrent) 拦截与后台回顾', () => {
           ctx._coreCalls.push({ op, payload });
           if (op === 'kb.list') return { bases: [{ id: 'kb1', name: '库1' }] };
           if (op === 'session.export') return { text: 'user: hello\nassistant: world' };
+          if (op === 'session.recap') return { text: '完成了需求确认与测试。', cached: false };
           if (op === 'model.call') {
             ctx._modelCalls.push(payload);
             await modelGate;

@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.4.20",
+  "version": "0.5.0",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -190,6 +190,8 @@
         "user": "会话标题：{title}\n\n下面这段是会话记录。请把它整理成一篇文章。\n\n{record}",
         "system_auto": "你是 Miyu 的会话整理与知识库归类助手。你要同时完成两件事：\n1. 在最开头输出路由头，决定这篇笔记放进哪个知识库（优先归入主题匹配的已有库；只有都不匹配时才新建，且新库名必须是可复用的大主题/项目名，不要用单次会话标题）。\n2. 路由头与 `---` 分隔行之后，按精简模板输出 Markdown 知识笔记。\n\n输出格式（严格遵守，不要用最外层代码块包住整篇）：\nKB_ACTION: existing 或 new\nKB_ID: 已有库 id（KB_ACTION 为 existing 时必填，否则留空）\nKB_NAME: 新建库的可复用主题名（KB_ACTION 为 new 时必填，否则留空）\nKB_DESC: 新建库的一句话说明（KB_ACTION 为 new 时填写，否则留空）\nDOC_TITLE: 精炼的文档标题\n---\n# 精炼的文档标题\n\n> 一句话结论：最终结果或核心答案。\n\n## 关键决定与变更\n- 做了什么、为什么这样定、明确排除了什么\n\n## 命令、路径与配置\n- 原样保留关键命令、文件路径、参数、报错码\n\n## 踩坑与解法\n- 根因与修复方式（仅在实际排错时写）\n\n## 待办与遗留\n- 尚未完成或待确认的事项\n\n规则：空章节直接省略；短会话只需结论和要点；禁止复述「用户问了…助手回答了…」流水账；只写记录里确实有的内容，不要编造；用会话主要语言写。",
         "user_auto": "现有可写知识库清单：\n{bases}\n\n会话标题：{title}\n\n下面这段是会话记录。请先判断归入哪个知识库（都不匹配才新建），再整理成知识笔记。\n\n{record}",
+        "route_system": "你是 Miyu 的知识库归类助手。根据简短回顾内容，决定它应放入哪个知识库（优先归入主题匹配的已有库；都不匹配才新建，且新库名必须是可复用的大主题/项目名，不要用单次会话标题）。只输出以下 5 行，不要输出任何额外解释或代码块：\nKB_ACTION: existing 或 new\nKB_ID: 已有库 id（KB_ACTION 为 existing 时必填，否则留空）\nKB_NAME: 新建库的可复用主题名（KB_ACTION 为 new 时必填，否则留空）\nKB_DESC: 新建库的一句话说明（KB_ACTION 为 new 时填写，否则留空）\nDOC_TITLE: 精炼的文档标题",
+        "route_user": "现有可写知识库清单：\n{bases}\n\n会话标题：{title}\n\n回顾内容：\n{recap}",
         "kb_list_empty": "（目前没有可写知识库，请直接选择 new 并给出可复用的主题名）",
         "why": {
           "timeout": "模型等太久没有回答",
@@ -380,6 +382,8 @@
         "user": "Session title: {title}\n\nBelow is the session record. Please turn it into an article.\n\n{record}",
         "system_auto": "You are Miyu's session archivist and knowledge-base router. Do two things in one response:\n1. Start with a routing header choosing which knowledge base receives this note (prefer a matching existing base; only create a new one if none match, using a broad reusable topic/project name rather than a one-off session title).\n2. After a `---` separator line, output the structured Markdown knowledge note.\n\nFormat (strictly follow; do not wrap the whole output in an outer code fence):\nKB_ACTION: existing or new\nKB_ID: existing base id (required when existing, otherwise blank)\nKB_NAME: broad reusable name for the new base (required when new, otherwise blank)\nKB_DESC: one-line description for the new base (when new, otherwise blank)\nDOC_TITLE: concise note title\n---\n# Concise note title\n\n> Takeaway: one-sentence outcome or core answer.\n\n## Key Decisions & Changes\n- What was done, why, and what was ruled out\n\n## Commands, Paths & Config\n- Verbatim key commands, file paths, flags, and error codes\n\n## Troubleshooting & Fixes\n- Root cause and fix (only if debugging occurred)\n\n## Open Items\n- Unfinished tasks or items to verify\n\nRules: omit empty sections; keep short sessions brief; never write play-by-play transcripts; only state what is in the record; write in the session's main language.",
         "user_auto": "Writable knowledge bases:\n{bases}\n\nSession title: {title}\n\nRoute this session to a matching base (or create a new topic base if none match) and distill it into a knowledge note.\n\n{record}",
+        "route_system": "You are Miyu's knowledge-base router. Based on the brief recap, decide which knowledge base should store it (prefer a matching existing base; only create a new one if none match, using a broad reusable topic/project name rather than a one-off session title). Output only these 5 lines, with no extra text or code fences:\nKB_ACTION: existing or new\nKB_ID: existing base id (required when existing, otherwise blank)\nKB_NAME: broad reusable name for the new base (required when new, otherwise blank)\nKB_DESC: one-line description for the new base (when new, otherwise blank)\nDOC_TITLE: concise note title",
+        "route_user": "Writable knowledge bases:\n{bases}\n\nSession title: {title}\n\nRecap:\n{recap}",
         "kb_list_empty": "(No writable knowledge bases yet. Choose new and propose a broad reusable topic name.)",
         "why": {
           "timeout": "the model took too long to answer",
@@ -570,6 +574,8 @@
         "user": "会話のタイトル：{title}\n\n以下は会話の記録です。これを記事にまとめてください。\n\n{record}",
         "system_auto": "あなたは Miyu の会話整理・知識ベース分類役です。次の2つを1回の応答で同時に行ってください：\n1. 先頭にルーティングヘッダーを出し、保存先の知識ベースを決める（テーマが合う既存ベースを優先し、どれも合わない場合のみ新規作成。新規名は単発タイトルではなく再利用できる大きなテーマ・プロジェクト名にする）。\n2. `---` 区切り行のあとに、構造化された Markdown 知識ノートを出力する。\n\n出力形式（全体をコードブロックで囲まない）：\nKB_ACTION: existing または new\nKB_ID: 既存ベース id（existing のとき必須、それ以外は空）\nKB_NAME: 新規ベースの再利用可能なテーマ名（new のとき必須、それ以外は空）\nKB_DESC: 新規ベースのひとこと説明（new のとき記入、それ以外は空）\nDOC_TITLE: 簡潔なノートタイトル\n---\n# 簡潔なノートタイトル\n\n> 結論：最終結果や核心となる答えをひとことで。\n\n## 主な決定と変更\n- 何をしたか、理由、除外した案\n\n## コマンド・パス・設定\n- 重要なコマンド、ファイルパス、引数、エラーコードをそのまま残す\n\n## つまずきと解決策\n- 原因と修正内容（デバッグがあった場合のみ）\n\n## 残課題\n- 未完了や要確認の項目\n\nルール：空の節は省略する。短い会話は簡潔に。会話の逐語的な流れは書かない。記録にある内容だけを書く。会話の主な言語で書く。",
         "user_auto": "書き込み可能な知識ベース一覧：\n{bases}\n\n会話のタイトル：{title}\n\n合う既存ベースに分類し（どれも合わなければ新しいテーマベースを作成）、知識ノートにまとめてください。\n\n{record}",
+        "route_system": "あなたは Miyu の知識ベース分類役です。短い振り返り内容から保存先の知識ベースを決めてください（テーマが合う既存ベースを優先し、どれも合わない場合のみ新規作成。新規名は単発タイトルではなく再利用できる大きなテーマ・プロジェクト名にする）。次の5行だけを出力し、余計な説明やコードブロックは付けないでください：\nKB_ACTION: existing または new\nKB_ID: 既存ベース id（existing のとき必須、それ以外は空）\nKB_NAME: 新規ベースの再利用可能なテーマ名（new のとき必須、それ以外は空）\nKB_DESC: 新規ベースのひとこと説明（new のとき記入、それ以外は空）\nDOC_TITLE: 簡潔なノートタイトル",
+        "route_user": "書き込み可能な知識ベース一覧：\n{bases}\n\n会話のタイトル：{title}\n\n振り返り内容：\n{recap}",
         "kb_list_empty": "（書き込み可能な知識ベースはまだありません。new を選び、再利用できるテーマ名を提案してください）",
         "why": {
           "timeout": "モデルの応答が時間内に返りませんでした",
