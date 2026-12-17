@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.4.17",
+  "version": "0.4.18",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -133,6 +133,21 @@
         "zh": "浏览器 IndexedDB 最多保留的已删会话数（1–200），超出时自动淘汰最旧条目。",
         "ja": "ブラウザの IndexedDB に保持する削除済み会話の上限（1〜200）。超過時は古いものから自動削除されます。"
       }
+    },
+    "trash_card_pin": {
+      "type": "boolean",
+      "default": false,
+      "applies": "live",
+      "name": {
+        "en": "Pin Trash card in right sidebar",
+        "zh": "右侧栏常驻回收站卡片",
+        "ja": "右サイドバーにゴミ箱カードを常駐表示"
+      },
+      "description": {
+        "en": "When on, the Trash card stays visible in the right sidebar with a quick-open button, and shows recap progress when active.",
+        "zh": "开启后右侧栏「回收站」卡片会一直显示，平时提供快捷打开按钮，有回顾任务时原地显示进度。",
+        "ja": "オンにすると右サイドバーの「ゴミ箱」カードが常に表示され、待機中はクイックボタン、振り返り中は進捗を表示します。"
+      }
     }
   },
   "styles": [
@@ -260,12 +275,17 @@
         "trash_max_items": {
           "name": "浏览器回收站最多保留条数",
           "desc": "浏览器 IndexedDB 最多保留的已删会话数（1–200），超出时自动淘汰最旧条目。"
+        },
+        "trash_card_pin": {
+          "name": "右侧栏常驻回收站卡片",
+          "desc": "开启后右侧栏「回收站」卡片会一直显示，平时提供快捷打开按钮，有回顾任务时原地显示进度。"
         }
       },
       "trash": {
         "button": "会话回收站",
         "title": "会话回收站",
         "card_title": "回收站",
+        "open_button": "打开回收站",
         "mode": {
           "browser": "浏览器回收站",
           "service": "回收站服务"
@@ -439,12 +459,17 @@
         "trash_max_items": {
           "name": "Max items in browser trash",
           "desc": "Maximum number of deleted sessions kept in browser IndexedDB (1–200); oldest items are evicted automatically."
+        },
+        "trash_card_pin": {
+          "name": "Pin Trash card in right sidebar",
+          "desc": "When on, the Trash card stays visible in the right sidebar with a quick-open button, and shows recap progress when active."
         }
       },
       "trash": {
         "button": "Session trash",
         "title": "Session trash",
         "card_title": "Trash",
+        "open_button": "Open Trash",
         "mode": {
           "browser": "Browser trash",
           "service": "Trash service"
@@ -618,12 +643,17 @@
         "trash_max_items": {
           "name": "ブラウザゴミ箱の最大保持件数",
           "desc": "ブラウザの IndexedDB に保持する削除済み会話の上限（1〜200）。超過時は古いものから自動削除されます。"
+        },
+        "trash_card_pin": {
+          "name": "右サイドバーにゴミ箱カードを常駐表示",
+          "desc": "オンにすると右サイドバーの「ゴミ箱」カードが常に表示され、待機中はクイックボタン、振り返り中は進捗を表示します。"
         }
       },
       "trash": {
         "button": "会話のゴミ箱",
         "title": "会話のゴミ箱",
         "card_title": "ゴミ箱",
+        "open_button": "ゴミ箱を開く",
         "mode": {
           "browser": "ブラウザゴミ箱",
           "service": "ゴミ箱サービス"

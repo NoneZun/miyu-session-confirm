@@ -299,6 +299,13 @@ function mountSettings(ctx, live) {
       control: trashMaxCtrl.el,
     });
 
+    const trashPinCtrl = trashCardPinSetting(ctx, kit, live);
+    const trashPinRow = kit.row({
+      name: ctx.text('setting.trash_card_pin.name'),
+      desc: ctx.text('setting.trash_card_pin.desc'),
+      control: trashPinCtrl.el,
+    });
+
     const root = kit.group(
       ctx.text('page.title'),
       askRow,
@@ -308,6 +315,7 @@ function mountSettings(ctx, live) {
       trashUrlRow,
       trashTokenRow,
       trashMaxRow,
+      trashPinRow,
     );
 
     if (typeof ctx.watchConfig === 'function') {
@@ -343,6 +351,7 @@ function mountSettings(ctx, live) {
         trashUrlCtrl.sync(cfg.trash_service_url);
         trashTokenCtrl.sync(cfg.trash_service_token);
         trashMaxCtrl.sync(cfg.trash_max_items);
+        trashPinCtrl.sync(cfg.trash_card_pin);
       });
       registering = false;
       if (!stopped && !live.closed) {
@@ -364,7 +373,7 @@ function mountSettings(ctx, live) {
   ctx.slots.mount('settings.package', {
     id: 'session-confirm',
     key: ctx.id,
-    keys: ['ask', 'kb', 'model', 'trash_mode', 'trash_service_url', 'trash_service_token', 'trash_max_items'],
+    keys: ['ask', 'kb', 'model', 'trash_mode', 'trash_service_url', 'trash_service_token', 'trash_max_items', 'trash_card_pin'],
     render: settingsBlock,
   });
 }
@@ -1878,14 +1887,7 @@ function removeStrip(live) {
     // 同上
   }
   strip.el.remove();
-  if (live.sideCard) {
-    try {
-      live.sideCard.body();
-      live.sideCard.show(false);
-    } catch {
-      // 右栏卡已卸载时忽略
-    }
-  }
+  syncSideCardIdle(live._ctx, live);
 }
 
 /** 给「已回顾」「已取消」定个自动收起的时间；预览窗打开期间暂停计时，关窗后再恢复。 @param {any} ctx @param {any} live @param {number} ms */
@@ -3497,6 +3499,38 @@ function trashMaxItems(ctx) {
   return Math.max(1, Math.min(TRASH_MAX_ITEMS_LIMIT, Math.trunc(n)));
 }
 
+/** 右侧栏「回收站」卡片是否常驻，默认 false。 @param {any} ctx */
+function trashCardPin(ctx) {
+  return ctx?.config?.trash_card_pin === true;
+}
+
+/** 设置页：右侧栏常驻回收站卡片开关。 @param {any} ctx @param {any} kit @param {any} live */
+function trashCardPinSetting(ctx, kit, live) {
+  let current = trashCardPin(ctx);
+  let saveSeq = 0;
+  const el = kit.toggle(current, async (/** @type {boolean} */ next) => {
+    const prev = current;
+    current = Boolean(next);
+    const mySeq = ++saveSeq;
+    const ok = await saveSetting(ctx, kit, { trash_card_pin: current }, live, () => saveSeq !== mySeq);
+    if (!ok && saveSeq === mySeq && !live.closed) {
+      current = prev;
+      el.checked = prev;
+    } else {
+      syncSideCardIdle(ctx, live);
+    }
+  });
+  el.setAttribute('aria-label', ctx.text('setting.trash_card_pin.name'));
+  return {
+    el,
+    sync(/** @type {any} */ v) {
+      current = v === true;
+      el.checked = current;
+      syncSideCardIdle(ctx, live);
+    },
+  };
+}
+
 /** 设置页：回收站模式下拉。 @param {any} ctx @param {any} kit @param {any} live */
 function trashModeSetting(ctx, kit, live) {
   let current = trashMode(ctx);
@@ -3675,12 +3709,48 @@ function trashIconSvg() {
   return svg;
 }
 
+/** 更新右侧栏「回收站」卡片在无任务时的状态（常驻显示快捷入口，否则收起）。 @param {any} ctx @param {any} live */
+function syncSideCardIdle(ctx, live) {
+  const card = live?.sideCard;
+  if (!card || live.strip || live.closed || !ctx) return;
+  try {
+    if (!trashCardPin(ctx)) {
+      card.body?.();
+      card.show?.(false);
+      return;
+    }
+    const row = document.createElement('div');
+    row.className = 'sc-side-idle';
+    const label = document.createElement('span');
+    label.className = 'sc-side-idle-label';
+    label.textContent = ctx.text(trashMode(ctx) === 'service' ? 'trash.mode.service' : 'trash.mode.browser');
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'sc-btn sc-side-open-btn';
+    openBtn.textContent = ctx.text('trash.open_button');
+    openBtn.addEventListener('click', () => openTrash(ctx, live));
+    row.append(label, openBtn);
+    card.body?.(row);
+    card.show?.(true);
+  } catch {
+    // 右栏卡已卸载时忽略
+  }
+}
+
 /**
  * 在右侧边栏（`side.cards`，由 `dashboard` 包提供）挂载原生「回收站」卡片。
- * 有任务/提示时自动显示并点亮提醒点；无右栏环境则自动回退到右下角悬浮圆角卡片。
+ * 默认有任务/提示时自动显示并点亮提醒点；开启 `trash_card_pin` 时常驻显示快捷入口；
+ * 无右栏环境则自动回退到右下角悬浮圆角卡片。
  * @param {any} ctx @param {any} live
  */
 function mountSideCard(ctx, live) {
+  live._ctx = ctx;
+  if (typeof ctx?.watchConfig === 'function') {
+    const stop = ctx.watchConfig(() => {
+      if (!live.closed) syncSideCardIdle(ctx, live);
+    });
+    if (typeof stop === 'function') live.watchers.add(stop);
+  }
   if (typeof ctx?.slots?.mount !== 'function') return;
   const unmount = ctx.slots.mount('side.cards', {
     id: 'session-confirm-trash',
@@ -3701,7 +3771,7 @@ function mountSideCard(ctx, live) {
         card.body(live.strip.el);
         card.show(true);
       } else {
-        card.show(false);
+        syncSideCardIdle(ctx, live);
       }
       return () => {
         if (live.sideCard !== card) return;
