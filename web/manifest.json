@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.4.16",
+  "version": "0.4.17",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -265,6 +265,7 @@
       "trash": {
         "button": "会话回收站",
         "title": "会话回收站",
+        "card_title": "回收站",
         "mode": {
           "browser": "浏览器回收站",
           "service": "回收站服务"
@@ -443,6 +444,7 @@
       "trash": {
         "button": "Session trash",
         "title": "Session trash",
+        "card_title": "Trash",
         "mode": {
           "browser": "Browser trash",
           "service": "Trash service"
@@ -621,6 +623,7 @@
       "trash": {
         "button": "会話のゴミ箱",
         "title": "会話のゴミ箱",
+        "card_title": "ゴミ箱",
         "mode": {
           "browser": "ブラウザゴミ箱",
           "service": "ゴミ箱サービス"

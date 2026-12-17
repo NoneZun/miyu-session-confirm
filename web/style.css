@@ -286,20 +286,19 @@
     animation-name: none;
   }
 }
-/* —— 后台回顾的进度卡片（右下角，避免遮挡左下角底栏按钮） —— */
+/* —— 后台回顾的进度卡片（优先嵌入右侧边栏「回收站」原生卡片；无右栏时回退右下角悬浮圆角卡片） —— */
 
 .sc-strip {
   position: fixed;
-  right: 0;
-  bottom: 0;
+  right: calc(12px * var(--space, 1));
+  bottom: calc(12px * var(--space, 1));
   z-index: 95;
   box-sizing: border-box;
-  width: 340px;
-  max-width: 100vw;
+  width: 296px;
+  max-width: calc(100vw - 24px);
   padding: calc(12px * var(--space, 1)) calc(14px * var(--space, 1)) calc(13px * var(--space, 1));
-  border-top: 1px solid var(--line, transparent);
-  border-left: 1px solid var(--line, transparent);
-  border-top-left-radius: var(--r-16, 16px);
+  border: 1px solid var(--line, transparent);
+  border-radius: var(--r-14, 14px);
   background: var(--surface, #fff);
   color: var(--text, inherit);
   box-shadow: var(--card-shadow, 0 12px 32px rgb(0 0 0 / 18%));
@@ -307,10 +306,34 @@
   font-size: calc(13.5px * var(--text-scale, 1));
 }
 
+.sc-strip.is-in-side {
+  position: static;
+  width: auto;
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .sc-strip-row {
   display: flex;
   align-items: center;
   gap: calc(8px * var(--space, 1));
+}
+
+.sc-strip.is-in-side .sc-strip-row {
+  flex-wrap: wrap;
+  row-gap: calc(6px * var(--space, 1));
+}
+
+.sc-strip.is-in-side .sc-strip-main {
+  flex: 1 1 100%;
+}
+
+.sc-strip.is-in-side .sc-strip-actions {
+  margin-left: auto;
 }
 
 .sc-strip-main {

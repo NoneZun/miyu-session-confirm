@@ -186,6 +186,7 @@ export function apply(ctx) {
     undo: /** @type {(() => void)[]} */ ([]),
     closed: false,
     strip: /** @type {any} */ (null),
+    sideCard: /** @type {any} */ (null),
     task: /** @type {any} */ (null),
     queue: /** @type {any[]} */ ([]),
     pendingIds: /** @type {Set<string>} */ (new Set()),
@@ -234,6 +235,11 @@ export function apply(ctx) {
   }
   try {
     mountTrashAction(ctx, live);
+  } catch (err) {
+    warn(ctx, ctx.text('warn.trash_mount_failed', { why: why(err) }));
+  }
+  try {
+    mountSideCard(ctx, live);
   } catch (err) {
     warn(ctx, ctx.text('warn.trash_mount_failed', { why: why(err) }));
   }
@@ -1674,12 +1680,19 @@ function stripWidth() {
 /** 量出宽度并在像素实际变化时才写入 style.width，避免相同宽度重复写样式触发回流。 @param {any} strip */
 function syncStripWidth(strip) {
   try {
+    if (strip.el?.classList?.contains?.('is-in-side')) {
+      if (strip.lastWidth !== 0) {
+        strip.lastWidth = 0;
+        strip.el.style.width = '';
+      }
+      return;
+    }
     const next = stripWidth();
     if (next === strip.lastWidth) return;
     strip.lastWidth = next;
     strip.el.style.width = `${next}px`;
   } catch {
-    // 量不出来就照 CSS 的 260px 兜着
+    // 量不出来就照 CSS 的默认宽度兜着
   }
 }
 
@@ -1799,9 +1812,16 @@ function ensureStrip(ctx, live) {
     paintStrip(ctx, live);
   });
 
-  document.body.append(el);
   live.strip = strip;
-  syncStripWidth(strip);
+  if (live.sideCard) {
+    el.classList.add('is-in-side');
+    live.sideCard.body(el);
+    live.sideCard.show(true);
+    live.sideCard.ping?.();
+  } else {
+    document.body.append(el);
+    syncStripWidth(strip);
+  }
 
   /** 窗口变了、左栏拖宽了：合帧跟着重量，别盖住右边的正文 */
   const onResize = () => sizeStrip(strip);
@@ -1858,6 +1878,14 @@ function removeStrip(live) {
     // 同上
   }
   strip.el.remove();
+  if (live.sideCard) {
+    try {
+      live.sideCard.body();
+      live.sideCard.show(false);
+    } catch {
+      // 右栏卡已卸载时忽略
+    }
+  }
 }
 
 /** 给「已回顾」「已取消」定个自动收起的时间；预览窗打开期间暂停计时，关窗后再恢复。 @param {any} ctx @param {any} live @param {number} ms */
@@ -3645,6 +3673,48 @@ function trashIconSvg() {
     svgEl('line', { x1: '14', y1: '11', x2: '14', y2: '17' }),
   );
   return svg;
+}
+
+/**
+ * 在右侧边栏（`side.cards`，由 `dashboard` 包提供）挂载原生「回收站」卡片。
+ * 有任务/提示时自动显示并点亮提醒点；无右栏环境则自动回退到右下角悬浮圆角卡片。
+ * @param {any} ctx @param {any} live
+ */
+function mountSideCard(ctx, live) {
+  if (typeof ctx?.slots?.mount !== 'function') return;
+  const unmount = ctx.slots.mount('side.cards', {
+    id: 'session-confirm-trash',
+    order: 60,
+    keep: 3,
+    shrink: 2,
+    name: ctx.text('trash.card_title'),
+    render: (/** @type {any} */ card) => {
+      const label = ctx.text('trash.card_title');
+      card.title?.(label);
+      card.icon?.('trash-2');
+      card.fold?.();
+      live.sideCard = card;
+      if (live.strip) {
+        live.strip.el.classList.add('is-in-side');
+        live.strip.lastWidth = 0;
+        live.strip.el.style.width = '';
+        card.body(live.strip.el);
+        card.show(true);
+      } else {
+        card.show(false);
+      }
+      return () => {
+        if (live.sideCard !== card) return;
+        live.sideCard = null;
+        if (live.strip && !live.closed) {
+          live.strip.el.classList.remove('is-in-side');
+          if (!live.strip.el.isConnected) document.body.append(live.strip.el);
+          syncStripWidth(live.strip);
+        }
+      };
+    },
+  });
+  if (typeof unmount === 'function') live.undo.push(unmount);
 }
 
 /**
