@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -184,12 +184,7 @@
         "failed_title": "回顾没成功，会话没有删除",
         "retry": "重试",
         "partial_note": "> 这篇只总结了会话的最近部分（全文太长，没有整段导出）。",
-        "partial_prompt": "注意：以下记录是该会话的最近片段（全文过长已截断），请仅基于可见内容总结，不要猜测前面缺失的背景。",
         "kb_description": "删除会话前自动回顾的文章",
-        "system": "你是 Miyu 的会话整理助手。把会话记录提炼成一篇干净、可复用的 Markdown 知识笔记，不要写成对话流水账。严格使用以下结构（空章节直接省略，不要硬凑；短会话只需写「结论」和要点）：\n\n# 简洁标题\n\n> 一句话结论：最终结果或核心答案。\n\n## 关键决定与变更\n- 做了什么、为什么这样定、明确排除了什么\n\n## 命令、路径与配置\n- 原样保留关键命令、文件路径、参数、报错码\n\n## 踩坑与解法\n- 根因与修复方式（仅在实际排错时写）\n\n## 待办与遗留\n- 尚未完成或待确认的事项\n\n规则：只写记录里确实有的内容，不要编造；删去寒暄、重复确认和无效试错；用会话主要语言写；不要用最外层代码块包住整篇，不要输出额外说明。",
-        "user": "会话标题：{title}\n\n下面这段是会话记录。请把它整理成一篇文章。\n\n{record}",
-        "system_auto": "你是 Miyu 的会话整理与知识库归类助手。你要同时完成两件事：\n1. 在最开头输出路由头，决定这篇笔记放进哪个知识库（优先归入主题匹配的已有库；只有都不匹配时才新建，且新库名必须是可复用的大主题/项目名，不要用单次会话标题）。\n2. 路由头与 `---` 分隔行之后，按精简模板输出 Markdown 知识笔记。\n\n输出格式（严格遵守，不要用最外层代码块包住整篇）：\nKB_ACTION: existing 或 new\nKB_ID: 已有库 id（KB_ACTION 为 existing 时必填，否则留空）\nKB_NAME: 新建库的可复用主题名（KB_ACTION 为 new 时必填，否则留空）\nKB_DESC: 新建库的一句话说明（KB_ACTION 为 new 时填写，否则留空）\nDOC_TITLE: 精炼的文档标题\n---\n# 精炼的文档标题\n\n> 一句话结论：最终结果或核心答案。\n\n## 关键决定与变更\n- 做了什么、为什么这样定、明确排除了什么\n\n## 命令、路径与配置\n- 原样保留关键命令、文件路径、参数、报错码\n\n## 踩坑与解法\n- 根因与修复方式（仅在实际排错时写）\n\n## 待办与遗留\n- 尚未完成或待确认的事项\n\n规则：空章节直接省略；短会话只需结论和要点；禁止复述「用户问了…助手回答了…」流水账；只写记录里确实有的内容，不要编造；用会话主要语言写。",
-        "user_auto": "现有可写知识库清单：\n{bases}\n\n会话标题：{title}\n\n下面这段是会话记录。请先判断归入哪个知识库（都不匹配才新建），再整理成知识笔记。\n\n{record}",
         "route_system": "你是 Miyu 的知识库归类助手。根据简短回顾内容，决定它应放入哪个知识库（优先归入主题匹配的已有库；都不匹配才新建，且新库名必须是可复用的大主题/项目名，不要用单次会话标题）。只输出以下 5 行，不要输出任何额外解释或代码块：\nKB_ACTION: existing 或 new\nKB_ID: 已有库 id（KB_ACTION 为 existing 时必填，否则留空）\nKB_NAME: 新建库的可复用主题名（KB_ACTION 为 new 时必填，否则留空）\nKB_DESC: 新建库的一句话说明（KB_ACTION 为 new 时填写，否则留空）\nDOC_TITLE: 精炼的文档标题",
         "route_user": "现有可写知识库清单：\n{bases}\n\n会话标题：{title}\n\n回顾内容：\n{recap}",
         "kb_list_empty": "（目前没有可写知识库，请直接选择 new 并给出可复用的主题名）",
@@ -212,11 +207,13 @@
           "unknown_kb": "找不到这个知识库",
           "unknown_model": "找不到这个模型",
           "bad_params": "请求的参数不对",
-          "kb_exists": "新知识库的名字换了几次都被占用"
+          "kb_exists": "新知识库的名字换了几次都被占用",
+          "delete_incomplete": "部分或全部会话未能删除（可能是恢复后的同 ID 会话与回收站冲突）"
         },
         "failed_title_project": "回顾没成功，项目没有删除",
         "saved_to": "已保存到 {kb}",
         "delete_failed": "文章写好了，但删除时出错，会话还在",
+        "delete_failed_direct": "删除失败，会话未移除",
         "strip": {
           "busy": "正在回顾 {n}/{total} · {title}",
           "canceling": "正在取消…",
@@ -376,12 +373,7 @@
         "failed_title": "The recap failed, so the session was not deleted",
         "retry": "Retry",
         "partial_note": "> This article only covers the recent part of the session (the full record was too long to export).",
-        "partial_prompt": "Note: The record below is only the most recent fragment (truncated due to length). Summarize only what is visible and do not invent earlier context.",
         "kb_description": "Articles recapped automatically before sessions are deleted",
-        "system": "You are Miyu's session archivist. Distill the session record into a clean, reusable Markdown knowledge note rather than a chat transcript. Use this structure strictly (omit empty sections; for short sessions keep only the takeaway and bullets):\n\n# Concise Title\n\n> Takeaway: one-sentence outcome or core answer.\n\n## Key Decisions & Changes\n- What was done, why, and what was ruled out\n\n## Commands, Paths & Config\n- Verbatim key commands, file paths, flags, and error codes\n\n## Troubleshooting & Fixes\n- Root cause and fix (only if debugging occurred)\n\n## Open Items\n- Unfinished tasks or items to verify\n\nRules: only state what is actually in the record; drop greetings, repetitive confirmations, and dead-end chatter; write in the session's main language; do not wrap the whole output in an outer code fence; output no extra commentary.",
-        "user": "Session title: {title}\n\nBelow is the session record. Please turn it into an article.\n\n{record}",
-        "system_auto": "You are Miyu's session archivist and knowledge-base router. Do two things in one response:\n1. Start with a routing header choosing which knowledge base receives this note (prefer a matching existing base; only create a new one if none match, using a broad reusable topic/project name rather than a one-off session title).\n2. After a `---` separator line, output the structured Markdown knowledge note.\n\nFormat (strictly follow; do not wrap the whole output in an outer code fence):\nKB_ACTION: existing or new\nKB_ID: existing base id (required when existing, otherwise blank)\nKB_NAME: broad reusable name for the new base (required when new, otherwise blank)\nKB_DESC: one-line description for the new base (when new, otherwise blank)\nDOC_TITLE: concise note title\n---\n# Concise note title\n\n> Takeaway: one-sentence outcome or core answer.\n\n## Key Decisions & Changes\n- What was done, why, and what was ruled out\n\n## Commands, Paths & Config\n- Verbatim key commands, file paths, flags, and error codes\n\n## Troubleshooting & Fixes\n- Root cause and fix (only if debugging occurred)\n\n## Open Items\n- Unfinished tasks or items to verify\n\nRules: omit empty sections; keep short sessions brief; never write play-by-play transcripts; only state what is in the record; write in the session's main language.",
-        "user_auto": "Writable knowledge bases:\n{bases}\n\nSession title: {title}\n\nRoute this session to a matching base (or create a new topic base if none match) and distill it into a knowledge note.\n\n{record}",
         "route_system": "You are Miyu's knowledge-base router. Based on the brief recap, decide which knowledge base should store it (prefer a matching existing base; only create a new one if none match, using a broad reusable topic/project name rather than a one-off session title). Output only these 5 lines, with no extra text or code fences:\nKB_ACTION: existing or new\nKB_ID: existing base id (required when existing, otherwise blank)\nKB_NAME: broad reusable name for the new base (required when new, otherwise blank)\nKB_DESC: one-line description for the new base (when new, otherwise blank)\nDOC_TITLE: concise note title",
         "route_user": "Writable knowledge bases:\n{bases}\n\nSession title: {title}\n\nRecap:\n{recap}",
         "kb_list_empty": "(No writable knowledge bases yet. Choose new and propose a broad reusable topic name.)",
@@ -404,11 +396,13 @@
           "unknown_kb": "that knowledge base was not found",
           "unknown_model": "that model was not found",
           "bad_params": "the request had bad parameters",
-          "kb_exists": "every candidate name for the new knowledge base was taken"
+          "kb_exists": "every candidate name for the new knowledge base was taken",
+          "delete_incomplete": "some or all sessions could not be deleted (possibly an ID conflict with an existing trash entry)"
         },
         "failed_title_project": "The recap failed, so the project was not deleted",
         "saved_to": "Saved to {kb}",
         "delete_failed": "The article was saved, but deleting failed; the session is still here",
+        "delete_failed_direct": "Delete failed; the session is still here",
         "strip": {
           "busy": "Recapping {n}/{total} · {title}",
           "canceling": "Canceling…",
@@ -568,12 +562,7 @@
         "failed_title": "振り返りに失敗したため、会話は削除していません",
         "retry": "再試行",
         "partial_note": "> この記事は会話の最近の部分だけをまとめたものです（全文が長すぎて書き出せませんでした）。",
-        "partial_prompt": "注意：以下は会話の最近の部分だけです（長すぎるため切り詰め済み）。見える内容のみから要約し、欠けた前提を推測しないでください。",
         "kb_description": "会話の削除前に自動で作られる記事",
-        "system": "あなたは Miyu の会話の整理役です。会話の記録を、会話の書き起こしではなく再利用できる簡潔な Markdown 知識ノートにまとめてください。以下の構成に従ってください（該当がない節は省略し、短い会話は結論と要点だけにします）：\n\n# 簡潔なタイトル\n\n> 結論：最終結果や核心となる答えをひとことで。\n\n## 主な決定と変更\n- 何をしたか、理由、除外した案\n\n## コマンド・パス・設定\n- 重要なコマンド、ファイルパス、引数、エラーコードをそのまま残す\n\n## つまずきと解決策\n- 原因と修正内容（デバッグがあった場合のみ）\n\n## 残課題\n- 未完了や要確認の項目\n\nルール：記録にある内容だけを書く。挨拶や重複確認、無駄な試行錯誤は省く。会話の主な言語で書く。全体をコードブロックで囲まず、余計な説明は付けない。",
-        "user": "会話のタイトル：{title}\n\n以下は会話の記録です。これを記事にまとめてください。\n\n{record}",
-        "system_auto": "あなたは Miyu の会話整理・知識ベース分類役です。次の2つを1回の応答で同時に行ってください：\n1. 先頭にルーティングヘッダーを出し、保存先の知識ベースを決める（テーマが合う既存ベースを優先し、どれも合わない場合のみ新規作成。新規名は単発タイトルではなく再利用できる大きなテーマ・プロジェクト名にする）。\n2. `---` 区切り行のあとに、構造化された Markdown 知識ノートを出力する。\n\n出力形式（全体をコードブロックで囲まない）：\nKB_ACTION: existing または new\nKB_ID: 既存ベース id（existing のとき必須、それ以外は空）\nKB_NAME: 新規ベースの再利用可能なテーマ名（new のとき必須、それ以外は空）\nKB_DESC: 新規ベースのひとこと説明（new のとき記入、それ以外は空）\nDOC_TITLE: 簡潔なノートタイトル\n---\n# 簡潔なノートタイトル\n\n> 結論：最終結果や核心となる答えをひとことで。\n\n## 主な決定と変更\n- 何をしたか、理由、除外した案\n\n## コマンド・パス・設定\n- 重要なコマンド、ファイルパス、引数、エラーコードをそのまま残す\n\n## つまずきと解決策\n- 原因と修正内容（デバッグがあった場合のみ）\n\n## 残課題\n- 未完了や要確認の項目\n\nルール：空の節は省略する。短い会話は簡潔に。会話の逐語的な流れは書かない。記録にある内容だけを書く。会話の主な言語で書く。",
-        "user_auto": "書き込み可能な知識ベース一覧：\n{bases}\n\n会話のタイトル：{title}\n\n合う既存ベースに分類し（どれも合わなければ新しいテーマベースを作成）、知識ノートにまとめてください。\n\n{record}",
         "route_system": "あなたは Miyu の知識ベース分類役です。短い振り返り内容から保存先の知識ベースを決めてください（テーマが合う既存ベースを優先し、どれも合わない場合のみ新規作成。新規名は単発タイトルではなく再利用できる大きなテーマ・プロジェクト名にする）。次の5行だけを出力し、余計な説明やコードブロックは付けないでください：\nKB_ACTION: existing または new\nKB_ID: 既存ベース id（existing のとき必須、それ以外は空）\nKB_NAME: 新規ベースの再利用可能なテーマ名（new のとき必須、それ以外は空）\nKB_DESC: 新規ベースのひとこと説明（new のとき記入、それ以外は空）\nDOC_TITLE: 簡潔なノートタイトル",
         "route_user": "書き込み可能な知識ベース一覧：\n{bases}\n\n会話のタイトル：{title}\n\n振り返り内容：\n{recap}",
         "kb_list_empty": "（書き込み可能な知識ベースはまだありません。new を選び、再利用できるテーマ名を提案してください）",
@@ -596,11 +585,13 @@
           "unknown_kb": "その知識ベースが見つかりません",
           "unknown_model": "そのモデルが見つかりません",
           "bad_params": "リクエストの引数が正しくありません",
-          "kb_exists": "新しい知識ベースの名前が何度試しても使われています"
+          "kb_exists": "新しい知識ベースの名前が何度試しても使われています",
+          "delete_incomplete": "一部またはすべての会話を削除できませんでした（復元後の同 ID がゴミ箱と衝突している可能性があります）"
         },
         "failed_title_project": "振り返りに失敗したため、プロジェクトは削除していません",
         "saved_to": "{kb} に保存しました",
         "delete_failed": "記事は保存しましたが、削除でエラーが起きました。会話は残っています",
+        "delete_failed_direct": "削除に失敗しました。会話は残っています",
         "strip": {
           "busy": "{total} 件中 {n} 件目を振り返っています · {title}",
           "canceling": "キャンセルしています…",

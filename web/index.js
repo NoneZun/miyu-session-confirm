@@ -39,7 +39,6 @@ const ARCHIVE_TIMEOUT_MS = 120000;
 const LIST_TIMEOUT_MS = 8000;
 
 /** 其余核心 RPC 的默认超时（毫秒）；测试可以用 ctx.config.rpcTimeoutMs 统一调小 */
-const EXPORT_TIMEOUT_MS = 30000;
 const KB_CREATE_TIMEOUT_MS = 15000;
 const BLOB_PUT_TIMEOUT_MS = 30000;
 const KB_ADD_TIMEOUT_MS = 20000;
@@ -61,12 +60,6 @@ const AUTO = '__auto__';
 
 /** 新建知识库时预填的名字最多几个字（按字符数，不切坏多字节字符） */
 const PREFILL_MAX = 40;
-
-/** 发给模型的正文最多多少 UTF-8 字节；超了就截最近一段，并在文章开头注明 */
-const RECORD_MAX_BYTES = 200 * 1024;
-
-/** 超长会话的退路：先最近 200 轮，还超过 512 KiB 就逐档缩减（200 → 100 → 50 → 20 → 10 → 5）；都太长才报错 */
-const FALLBACK_TURNS = [200, 100, 50, 20, 10, 5];
 
 /** 新建知识库撞名时最多远程尝试几次（本地已知占用的直接跳过不计入预算，耗尽后时间戳后缀兜底再试 1 次） */
 const KB_TRIES = 5;
@@ -876,6 +869,36 @@ async function wrapOneEntry(ctx, live, entry) {
             if (wanted.length) await backupBeforeDelete(ctx, live, wanted);
           }
         }
+        if (!entry.project && !entry.current && typeof this?.on?.removeMany === 'function') {
+          const raw = Array.isArray(args[0]) ? args[0] : null;
+          const wanted = raw ? [...new Set(raw.filter(Boolean))] : [];
+          const origRemoveMany = this.on.removeMany;
+          /** @type {string[]} */
+          let missing = [];
+          this.on.removeMany = async (/** @type {any[]} */ reqIds) => {
+            const done = await origRemoveMany.call(this.on, reqIds);
+            if (Array.isArray(done)) {
+              const doneSet = new Set(done);
+              missing = (Array.isArray(reqIds) ? reqIds : wanted).filter((id) => !doneSet.has(id));
+            }
+            return done;
+          };
+          try {
+            return await original.apply(this, args);
+          } finally {
+            this.on.removeMany = origRemoveMany;
+            if (missing.length) {
+              const detail = missing.join(', ');
+              const msg = ctx.text('archive.why.delete_incomplete');
+              warn(ctx, ctx.text('warn.delete_failed', { why: `${msg}（${detail}）` }));
+              try {
+                hintStrip(ctx, live, msg);
+              } catch (err) {
+                warn(ctx, ctx.text('warn.strip_failed', { why: why(err) }));
+              }
+            }
+          }
+        }
         return original.apply(this, args);
       }
       if (entry.project) {
@@ -952,12 +975,35 @@ async function wrapOneEntry(ctx, live, entry) {
         }
       }
       if (!ids.length) return undefined;
-      return askAndStart(ctx, live, ids, (finalIds = ids) => {
+      return askAndStart(ctx, live, ids, async (finalIds = ids) => {
         const callArgs =
           finalIds.length === raw.length && finalIds.every((/** @type {string} */ id, /** @type {number} */ i) => id === raw[i])
             ? args
             : [finalIds, ...args.slice(1)];
-        return original.apply(this, callArgs);
+        if (typeof this?.on?.removeMany !== 'function') {
+          return original.apply(this, callArgs);
+        }
+        const origRemoveMany = this.on.removeMany;
+        /** @type {string[]} */
+        let missing = [];
+        this.on.removeMany = async (/** @type {any[]} */ reqIds) => {
+          const done = await origRemoveMany.call(this.on, reqIds);
+          if (Array.isArray(done)) {
+            const doneSet = new Set(done);
+            missing = (Array.isArray(reqIds) ? reqIds : finalIds).filter((id) => !doneSet.has(id));
+          }
+          return done;
+        };
+        let ret;
+        try {
+          ret = await original.apply(this, callArgs);
+        } finally {
+          this.on.removeMany = origRemoveMany;
+        }
+        if (missing.length) {
+          throw Object.assign(new Error(missing.join(', ')), { data: { reason: 'delete_incomplete' } });
+        }
+        return ret;
       });
     };
     wrapped[MARK] = true;
@@ -1446,6 +1492,14 @@ async function runTask(ctx, live, task) {
       await backupBeforeDelete(ctx, live, task.ids);
       await task.run?.(task.ids);
       task.run = null;
+    } catch (err) {
+      task.deleting = false;
+      if (live.closed) return;
+      const reason = reasonOf(err);
+      const res = reason !== 'other' ? { key: reason, detail: detailOf(err) } : { key: 'other', detail: why(err) };
+      warn(ctx, ctx.text('warn.delete_failed', { why: whyText(ctx, res) }));
+      showFailView(ctx, live, task, res, 'archive.delete_failed_direct');
+      return;
     } finally {
       task.deleting = false;
     }
@@ -1492,8 +1546,10 @@ async function runTask(ctx, live, task) {
   } catch (err) {
     task.deleting = false;
     if (live.closed) return;
-    warn(ctx, ctx.text('warn.delete_failed', { why: why(err) }));
-    showFailView(ctx, live, task, { key: 'other', detail: why(err) }, 'archive.delete_failed');
+    const reason = reasonOf(err);
+    const res = reason !== 'other' ? { key: reason, detail: detailOf(err) } : { key: 'other', detail: why(err) };
+    warn(ctx, ctx.text('warn.delete_failed', { why: whyText(ctx, res) }));
+    showFailView(ctx, live, task, res, 'archive.delete_failed');
     return;
   }
   task.deleting = false;
@@ -2918,38 +2974,6 @@ async function archive(ctx, ids, choice, hooks = {}) {
 }
 
 /**
- * 导出会话全文（Markdown、inline）。核心放进回应的上限是 512 KiB，超了（export_too_big）就退：
- * 先最近的范围（`context`），再按轮数逐档缩减（200 → 100 → 50 → 20 → 10 → 5）。
- * 没有检查点的会话 `context` 等于全部，所以 `context` 后面必须跟按轮数的退路。全部档都太长才报错、不删。
- * 子会话只要报告（`children: 'reports'`），不把每个子会话整份附上，免得撞上限。
- * @param {any} ctx @param {string} id @param {() => boolean} [canceled] @param {AbortSignal|null} [signal]
- * @returns {Promise<{ok: true, text: string, partial: boolean}|{ok: false, key: string}>}
- */
-async function readRecord(ctx, id, canceled = () => false, signal = null) {
-  const params = { session: id, format: 'markdown', to: 'inline', for: 'read', thinking: false, tools: 'line', children: 'reports' };
-  const tiers = /** @type {const} */ (['all', 'context', ...FALLBACK_TURNS.map((turns) => ({ turns }))]);
-  const ms = rpcTimeoutMs(ctx, EXPORT_TIMEOUT_MS);
-  let got = null;
-  let partial = false;
-  for (const range of tiers) {
-    if (canceled()) return { ok: false, key: 'canceled' };
-    try {
-      got = await callCore(ctx, 'session.export', { ...params, range }, ms, signal);
-      partial = range !== 'all';
-      break;
-    } catch (err) {
-      if (canceled() || reasonOf(err) === 'canceled') return { ok: false, key: 'canceled' };
-      if (reasonOf(err) !== 'export_too_big') throw err;
-      got = null;
-    }
-  }
-  if (!got) return { ok: false, key: 'export_too_big' };
-  const text = typeof got?.text === 'string' ? got.text : '';
-  if (!text.trim()) return { ok: false, key: 'export_empty' };
-  return { ok: true, text, partial };
-}
-
-/**
  * 直接复用 Miyu 核心自带的 `session.recap` 获取精简回顾（1–3 句，核心自带缓存）。
  * @param {any} ctx @param {string} id @param {AbortSignal|null} [signal]
  * @returns {Promise<{ok: true, text: string, title: string, cached: boolean}|{ok: false, key: string}>}
@@ -3008,50 +3032,6 @@ async function classifyKb(ctx, title, recap, bases, tier, signal = null) {
     if (signal?.aborted || reasonOf(err) === 'canceled') throw err;
     return { title, route: { action: 'new' } };
   }
-}
-
-/**
- * 让模型把记录写成文章。模型档位：设置里填了就用 `model`，留空用对话模型（`use: 'chat'`）。
- * 正文超过约 200 KB（UTF-8 字节）时只发最近的一段（从字符边界切，尽量对齐到换行），并让文章开头注明。
- * 核心不设超时，这里带 signal 竞速控超时（默认 120 秒）；若输出整篇被单层 markdown 围栏包住则剥掉外层围栏。
- * @param {any} ctx @param {string} id @param {{text: string, partial?: boolean}} record @param {string} tier @param {AbortSignal|null} [signal]
- * @param {{id: string, name: string, description?: string}[]|null} [autoBases]
- * @returns {Promise<{ok: true, text: string, title: string, partial: boolean, route?: {action: 'existing'|'new', kbId?: string, kbName?: string, kbDesc?: string}}|{ok: false, key: string}>}
- */
-async function summarize(ctx, id, record, tier, signal = null, autoBases = null) {
-  const title = titleOf(ctx, id);
-  const cut = tailBytes(record.text, RECORD_MAX_BYTES);
-  const partialHint = record.partial === true || cut.cut ? `${ctx.text('archive.partial_prompt')}\n\n` : '';
-  const systemKey = autoBases !== null ? 'archive.system_auto' : 'archive.system';
-  const userText = autoBases !== null
-    ? ctx.text('archive.user_auto', {
-      bases: autoBases.length
-        ? autoBases.map((b) => `- id: ${b.id} | name: ${b.name}${b.description ? ` | desc: ${b.description}` : ''}`).join('\n')
-        : ctx.text('archive.kb_list_empty'),
-      title: title || ctx.text('ask.unknown'),
-      record: `${partialHint}${cut.text}`,
-    })
-    : ctx.text('archive.user', { title: title || ctx.text('ask.unknown'), record: `${partialHint}${cut.text}` });
-  /** @type {any} */
-  const params = {
-    purpose: 'session-archive',
-    messages: [
-      { role: 'system', text: ctx.text(systemKey) },
-      { role: 'user', text: userText },
-    ],
-  };
-  if (tier) params.model = tier;
-  else params.use = 'chat';
-  const answer = await callCore(ctx, 'model.call', params, timeoutMs(ctx), signal);
-  const raw = typeof (/** @type {any} */ (answer))?.text === 'string' ? /** @type {any} */ (answer).text.trim() : '';
-  const body = raw ? stripOuterMarkdownFence(raw) : '';
-  if (!body) return { ok: false, key: 'empty_summary' };
-  if (autoBases !== null) {
-    const parsed = parseAutoRoute(body, autoBases, title);
-    if (!parsed.text) return { ok: false, key: 'empty_summary' };
-    return { ok: true, text: parsed.text, title: parsed.title, partial: cut.cut, route: parsed.route };
-  }
-  return { ok: true, text: body, title, partial: cut.cut };
 }
 
 /**
@@ -3123,32 +3103,6 @@ function stripOuterMarkdownFence(text) {
   }
   if (stack.length !== 1) return trimmed;
   return lines.slice(1, -1).join('\n').trim();
-}
-
-/**
- * 只留最后 `limit` 个 UTF-8 字节，从字符边界开始（不切坏多字节字符）；没超原样交回。
- * 发生截断且未恰好落在行首时，在前 512 个字符窗口内尽量向后对齐到首个 `\n`，减少切碎半行文本。
- * @param {string} text @param {number} limit
- * @returns {{text: string, cut: boolean}}
- */
-function tailBytes(text, limit) {
-  const str = String(text ?? '');
-  if (!(limit > 0)) return { text: '', cut: str.length > 0 };
-  if (str.length * 3 <= limit) return { text: str, cut: false };
-  const bytes = UTF8_ENCODER.encode(str);
-  if (bytes.length <= limit) return { text: str, cut: false };
-  let start = bytes.length - limit;
-  // 0x80..0xBF 是续字节：往后退到下一个字符的首字节
-  while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start += 1;
-  let sliced = UTF8_DECODER.decode(bytes.subarray(start));
-  if (start > 0 && bytes[start - 1] !== 0x0a) {
-    const nl = sliced.indexOf('\n');
-    if (nl >= 0 && nl < 512) {
-      const aligned = sliced.slice(nl + 1);
-      if (aligned.trim().length > 0) sliced = aligned;
-    }
-  }
-  return { text: sliced, cut: true };
 }
 
 /** 钳位超时毫秒数：非法或非正数退回默认，上限钳到 0x7fffffff 防 setTimeout 溢出。 @param {any} raw @param {number} fallback */
@@ -3543,7 +3497,7 @@ function whyText(ctx, res) {
   const known = [
     'timeout', 'no_model', 'cooling', 'model_failed', 'export_too_big', 'export_empty',
     'no_kb', 'kb_name_empty', 'kb_read_only', 'kb_packaged', 'document_exists', 'empty_summary',
-    'internal_error', 'unknown_kb', 'unknown_model', 'bad_params', 'kb_exists',
+    'internal_error', 'unknown_kb', 'unknown_model', 'bad_params', 'kb_exists', 'delete_incomplete',
   ];
   const detailKeys = new Set(['bad_params', 'unknown_model', 'unknown_kb', 'internal_error', 'no_model', 'document_exists']);
   if (known.includes(key)) {
