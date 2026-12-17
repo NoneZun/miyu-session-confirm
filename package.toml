@@ -1,20 +1,20 @@
 # 删除会话前再确认（包编号 session-confirm）：只有网页部分，没有程序、命令、工具，也没有权限。
-# 网页界面里删会话的三处（左栏、全部会话那一页、聊天框 /delete 命令）先弹确认框：第一行是「删除前先回顾」开关，默认关闭；
-# 打开开关后显示「回顾到」下拉（第一项是「新建一个知识库…」，默认就选它，名字预填会话标题；已有库只是可选项），确认后大框关掉。
-# 关掉开关就隐藏「回顾到」，点删除直接调原方法，不导出、不调模型、不写库，也不建后台任务；再打开时保留上次选好的库。
+# 网页界面里删会话的四处（左栏、全部会话那一页、删项目、聊天框 /delete 命令）先弹确认框：第一行是「删除前先回顾」开关，默认关闭；
+# 打开开关后显示「回顾到」下拉（第一项是「AI 自动归类（不匹配才新建）」，默认就选它；第二项是「新建一个知识库…」；已有库排在后面），确认后大框关掉。
+# 关掉开关就隐藏「回顾到」，点删除直接调原方法，不调模型、不写库，也不建后台任务；再打开时保留上次选好的库。
 # 知识库清单读不出来时开关禁用、默认关，旁边写一句为什么；零现有可写库时仍可拨开开关当场新建知识库。
-# 回顾放到后台任务里顺序跑（左下角一条进度小条，可展开、可取消、失败可重试），写成功以后才删；成功后点「查看」可预览文章（多篇支持翻页）。
+# 回顾复用核心 session.recap 并在后台任务里顺序跑（写成功以后才删，删除后校验结果防静默失败）；成功后点「查看」可预览文章（多篇支持翻页）。
 # 删项目在有可写库时按默认库后台回顾；没有可写库或清单读不出时退化成同一个确认框（开关默认关，能新建库时打开就能回顾）。
 # 开关和回顾设置都在「设置 → 软件包 → 删除会话前再确认并回顾」（或「设置 → 删除会话」）里改；支持懒依赖 composer~。
 #
 # 会话回收站（两种模式）：
 # - 左下角 sidebar.actions 挂载回收站图标按钮（内联 SVG），点击打开回收站弹窗（支持切换模式、恢复、彻底删除、清空）。
 # - 浏览器模式（browser）：删会话前静默通过宿主 /export 备份 ZIP 到 IndexedDB（miyu-session-confirm-trash），按 trash_max_items 淘汰最旧条目；恢复时分块上传并调用 session.import。
-# - 服务模式（service）：对接可选桥接服务 bridge/trash-bridge.mjs（默认 http://127.0.0.1:18731，支持 Bearer Token），读取、恢复或彻底删除 ~/.miyu/root/trash/sessions。
-# - 新增设置：trash_mode、trash_service_url、trash_service_token、trash_max_items。
+# - 服务模式（service）：对接可选桥接服务 bridge/trash-bridge.mjs（默认 http://127.0.0.1:18731，支持 Bearer Token），读取、恢复或彻底删除 ~/.miyu/root/trash/sessions；受 WebUI CSP connect-src 'self' 限制，跨端口时需打开独立管理页操作。
+# - 回收站设置：trash_mode、trash_service_url、trash_service_token、trash_max_items、trash_card_pin。
 
 [package]
-version = "0.5.2"
+version = "0.5.3"
 miyu = "2026.12.0"
 license = "MIT"
 name = { en = "Confirm and recap before deleting a session", zh = "删除会话前再确认并回顾", ja = "会話を削除する前に確認して振り返る" }

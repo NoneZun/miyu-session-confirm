@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -223,6 +223,7 @@
           "expand": "展开进度",
           "collapse": "收起进度",
           "busy_hint": "这个会话正在回顾",
+          "modal_busy": "请先处理或关闭当前弹窗",
           "queued": "还有 {count} 个任务在排队",
           "phase": {
             "export": "导出",
@@ -312,7 +313,7 @@
         "purge_failed": "彻底删除失败：{why}",
         "clear_failed": "清空失败：{why}",
         "service_unreachable": "无法连接到回收站服务（{url}）。请先启动桥接服务：",
-        "service_csp_blocked": "Miyu 网页端安全策略（CSP connect-src 'self'）限制了跨端口请求（{url}）。请先启动桥接服务，再点击下方按钮在新标签页打开独立管理页：",
+        "service_csp_blocked": "Miyu 网页端安全策略（CSP connect-src 'self'）拦截了跨端口请求（{url}），网页内无法探测桥接服务是否已在运行。请直接点击下方按钮打开独立管理页；若页面打不开，再运行以下命令启动：",
         "open_bridge_page": "打开独立管理页",
         "service_stop_hint": "如需关闭桥接服务，在对应终端按 Ctrl+C 即可。",
         "service_unauthorized": "回收站服务鉴权失败（HTTP 401）。请检查设置中的 Token 是否与服务端一致。",
@@ -412,6 +413,7 @@
           "expand": "Show progress",
           "collapse": "Hide progress",
           "busy_hint": "This session is already being recapped",
+          "modal_busy": "Please finish or close the current dialog first",
           "queued": "{count} more task(s) queued",
           "phase": {
             "export": "Exporting",
@@ -501,7 +503,7 @@
         "purge_failed": "Permanent delete failed: {why}",
         "clear_failed": "Clear failed: {why}",
         "service_unreachable": "Could not reach trash service ({url}). Start the bridge service first:",
-        "service_csp_blocked": "Miyu WebUI CSP (connect-src 'self') blocks cross-origin requests to {url}. Start the bridge service, then open its standalone page in a new tab:",
+        "service_csp_blocked": "Miyu WebUI CSP (connect-src 'self') blocks cross-origin requests to {url}, so this page cannot detect whether the bridge service is running. Open the standalone page below; if it fails to load, start the bridge with:",
         "open_bridge_page": "Open standalone page",
         "service_stop_hint": "To stop the bridge service, press Ctrl+C in its terminal.",
         "service_unauthorized": "Trash service authentication failed (HTTP 401). Check that the token in settings matches the server.",
@@ -601,6 +603,7 @@
           "expand": "進捗を開く",
           "collapse": "進捗を閉じる",
           "busy_hint": "この会話は振り返り中です",
+          "modal_busy": "先に現在のダイアログを閉じてください",
           "queued": "あと {count} 件が待機中",
           "phase": {
             "export": "書き出し",
@@ -690,7 +693,7 @@
         "purge_failed": "完全削除に失敗しました：{why}",
         "clear_failed": "空にできませんでした：{why}",
         "service_unreachable": "ゴミ箱サービス（{url}）に接続できません。先にブリッジサービスを起動してください：",
-        "service_csp_blocked": "Miyu WebUI のセキュリティポリシー（CSP connect-src 'self'）により別ポート（{url}）への通信が制限されています。ブリッジサービスを起動したうえで独立管理ページを開いてください：",
+        "service_csp_blocked": "Miyu WebUI のセキュリティポリシー（CSP connect-src 'self'）により別ポート（{url}）への通信が制限されているため、この画面からは起動状態を確認できません。下のボタンで独立管理ページを開き、開けない場合のみ以下のコマンドで起動してください：",
         "open_bridge_page": "独立管理ページを開く",
         "service_stop_hint": "ブリッジサービスを終了するには、起動中のターミナルで Ctrl+C を押してください。",
         "service_unauthorized": "ゴミ箱サービスの認証に失敗しました（HTTP 401）。設定のトークンがサーバーと一致しているか確認してください。",

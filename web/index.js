@@ -2430,7 +2430,14 @@ function openView(ctx, live, task) {
 function openAsk(ctx, live, opts) {
   if (live.closed) return Promise.resolve(null);
   // 已有确认框时不叠第二个：当作取消（null，调用方不删）
-  if (modalStack.some((m) => m.kind === 'ask')) return Promise.resolve(null);
+  if (modalStack.some((m) => m.kind === 'ask')) {
+    try {
+      hintStrip(ctx, live, ctx.text('archive.strip.modal_busy'));
+    } catch (err) {
+      warn(ctx, ctx.text('warn.strip_failed', { why: why(err) }));
+    }
+    return Promise.resolve(null);
+  }
   return new Promise((resolve) => {
     const ids = opts.ids;
     const entry = { kind: 'ask' };
@@ -4364,7 +4371,14 @@ function formatTrashTime(ts) {
  */
 function openTrash(ctx, live) {
   if (live.closed) return;
-  if (modalStack.length) return;
+  if (modalStack.length) {
+    try {
+      hintStrip(ctx, live, ctx.text('archive.strip.modal_busy'));
+    } catch (err) {
+      warn(ctx, ctx.text('warn.strip_failed', { why: why(err) }));
+    }
+    return;
+  }
 
   let mode = trashMode(ctx);
   /** @type {any[]} */
