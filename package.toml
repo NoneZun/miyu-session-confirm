@@ -14,7 +14,7 @@
 # - 新增设置：trash_mode、trash_service_url、trash_service_token、trash_max_items。
 
 [package]
-version = "0.4.18"
+version = "0.4.19"
 miyu = "2026.12.0"
 license = "MIT"
 name = { en = "Confirm and recap before deleting a session", zh = "删除会话前再确认并回顾", ja = "会話を削除する前に確認して振り返る" }
