@@ -339,6 +339,7 @@ globalThis.__SC_TEST__ = {
 class Sidebar {
   async removeAll(ids, extra) {
     globalThis.__SC_TEST__.sidebarCalls.push({ ids, extra });
+    if (typeof this.on?.removeMany === 'function') await this.on.removeMany(ids);
     return 'sidebar-deleted';
   }
 }
@@ -1023,6 +1024,39 @@ describe('d. v0.4.8+ 核心契约', () => {
     assert.equal(added[1].kb, created[0].kb);
     assert.match(added[1].path, /^summaries\/\d{4}-\d{2}-\d{2}-niri-快捷键配置\.md$/);
     assert.equal(callIdx, 2);
+  });
+
+  it('不回顾直删时若 removeMany 返回缺失条目，应捕获 delete_incomplete 并给出可见提示与告警', async () => {
+    const warns = [];
+    const origWarn = console.warn;
+    console.warn = (...args) => warns.push(args.join(' '));
+    const ctx = makeCtx({
+      sessions: { summary: (id) => ({ title: `会话 ${id}` }) },
+    });
+    try {
+      realMod.apply(ctx);
+      await flush(20);
+
+      const sidebar = new globalThis.__SC_TEST__.Sidebar();
+      sidebar.on = {
+        removeMany: async () => [],
+      };
+      const pRemove = sidebar.removeAll(['s-conflict']);
+      await flush(10);
+
+      const delBtn = document.body.querySelector('.sc-danger');
+      assert.ok(delBtn, '应弹出确认框');
+      delBtn.click();
+      await pRemove;
+      await flush(20);
+
+      assert.ok(warns.some((w) => w.includes('未能删除')), `应输出告警，实际：${warns.join(' | ')}`);
+      const stripText = document.body.querySelector('.sc-strip-text');
+      assert.ok(stripText && stripText.textContent.includes('未能删除'), `应显示可见失败提示，实际：${stripText?.textContent ?? ''}`);
+    } finally {
+      console.warn = origWarn;
+      ctx.dispose();
+    }
   });
 
   it('读库失败时禁用回顾开关并显示 list_failed 提示，仍可直接删除或取消', async () => {

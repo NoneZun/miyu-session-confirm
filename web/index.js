@@ -1160,7 +1160,21 @@ async function askAndStart(ctx, live, ids, run, project = false, projectName = '
       if (!rest.length) return undefined;
       release();
       await backupBeforeDelete(ctx, live, rest);
-      return runDirect(rest);
+      try {
+        return await runDirect(rest);
+      } catch (err) {
+        if (live.closed) return undefined;
+        const reason = reasonOf(err);
+        const res = reason !== 'other' ? { key: reason, detail: detailOf(err) } : { key: 'other', detail: why(err) };
+        const msg = whyText(ctx, res);
+        warn(ctx, ctx.text('warn.delete_failed', { why: msg }));
+        try {
+          hintStrip(ctx, live, msg);
+        } catch (stripErr) {
+          warn(ctx, ctx.text('warn.strip_failed', { why: why(stripErr) }));
+        }
+        return undefined;
+      }
     }
     try {
       enqueue(ctx, live, { ids, choice, run, project });
