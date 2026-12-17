@@ -56,6 +56,9 @@ const FOLDER = 'summaries';
 /** 下拉里「新建一个知识库…」的值；设置里的默认库也可以存它 */
 const NEW = '__new__';
 
+/** 下拉里「AI 自动归类（不匹配才新建）」的值；也是默认选项 */
+const AUTO = '__auto__';
+
 /** 新建知识库时预填的名字最多几个字（按字符数，不切坏多字节字符） */
 const PREFILL_MAX = 40;
 
@@ -474,10 +477,14 @@ function settingKb(ctx, kit, live) {
   const paintReady = () => {
     if (live.closed || state.status !== 'ready') return;
     const writable = new Set(state.bases.map((b) => b.id));
-    const isMissing = state.saved !== '' && state.saved !== NEW && !writable.has(state.saved);
-    const shown = state.saved === '' || state.saved === NEW || isMissing ? NEW : state.saved;
+    const isMissing = state.saved !== '' && state.saved !== AUTO && state.saved !== NEW && !writable.has(state.saved);
+    const shown = state.saved === '' || state.saved === AUTO || isMissing ? AUTO : state.saved;
     const select = kit.select(
-      [{ value: NEW, name: ctx.text('archive.new_kb') }, ...state.bases.map((b) => ({ value: b.id, name: b.name }))],
+      [
+        { value: AUTO, name: ctx.text('archive.auto_kb') },
+        { value: NEW, name: ctx.text('archive.new_kb') },
+        ...state.bases.map((b) => ({ value: b.id, name: b.name })),
+      ],
       isMissing ? state.saved : shown,
       async (/** @type {string} */ picked) => {
         const mySeq = ++state.saveSeq;
@@ -501,6 +508,7 @@ function settingKb(ctx, kit, live) {
     box.replaceChildren(select);
     if (isMissing) box.append(note(ctx.text('setting.kb.missing', { kb: state.saved })));
     else if (!state.bases.length) box.append(note(ctx.text('setting.kb.none')));
+    else if (shown === AUTO) box.append(note(ctx.text('setting.kb.auto_note')));
     else if (shown === NEW) box.append(note(ctx.text('setting.kb.new_note')));
   };
 
@@ -1168,14 +1176,18 @@ async function startProject(ctx, live, ids, app, args, original) {
 
 /**
  * 删项目时默认写进哪个库：设置里选的是具体库、又还能写，就照那个库；
- * 设置是空的、`__new__`，或者那个库不在能写的清单里了（已删除/变只读），就每次新建一个（名字用项目名，拿不到用日期），绝不回退到清单里别的库。一个能写的库都没有时交回 null。
+ * 设置是空的、`__auto__`，默认走 AI 自动归类（不匹配才新建）；`__new__` 则每次新建；选的库不在能写的清单里时也回退到自动归类。
  * @param {any} ctx @param {string} [projectName]
- * @returns {Promise<{review: true, mode: 'existing', kb: string, label: string}|{review: true, mode: 'new', name: string, taken: string[]}|null>}
+ * @returns {Promise<{review: true, mode: 'existing', kb: string, label: string}|{review: true, mode: 'new', name: string, taken: string[]}|{review: true, mode: 'auto', name: string, bases: {id: string, name: string, description?: string}[], taken: string[]}|null>}
  */
 async function defaultChoice(ctx, projectName = '') {
   const bases = await listBases(ctx);
   const want = String(ctx.config?.kb ?? '').trim();
-  if (!want || want === NEW) {
+  if (!want || want === AUTO) {
+    if (!bases.length) return null;
+    return { review: true, mode: 'auto', name: suggestedName(ctx, [], projectName), bases, taken: bases.map((b) => b.id) };
+  }
+  if (want === NEW) {
     if (!bases.length) return null;
     return { review: true, mode: 'new', name: suggestedName(ctx, [], projectName), taken: bases.map((b) => b.id) };
   }
@@ -1231,13 +1243,17 @@ async function listBases(ctx) {
 /**
  * kb.list 的回应 → 能写的库（排掉 package、mount）。
  * @param {any} got
- * @returns {{id: string, name: string}[]}
+ * @returns {{id: string, name: string, description?: string}[]}
  */
 function normalizeBases(got) {
   const bases = Array.isArray(got?.bases) ? got.bases : [];
   return bases
     .filter((/** @type {any} */ b) => b && typeof b.id === 'string' && b.id && !b.package && !b.mount)
-    .map((/** @type {any} */ b) => ({ id: b.id, name: typeof b.name === 'string' && b.name.trim() ? b.name.trim() : b.id }));
+    .map((/** @type {any} */ b) => ({
+      id: b.id,
+      name: typeof b.name === 'string' && b.name.trim() ? b.name.trim() : b.id,
+      description: typeof b.description === 'string' ? b.description.trim() : '',
+    }));
 }
 
 // —— 后台任务：一个接一个跑，成功才调原方法删除；取消/失败都不删 ——
@@ -2499,9 +2515,9 @@ function openAsk(ctx, live, opts) {
     /** @type {HTMLElement|null} */
     let reviewNote = null;
     const kbState = {
-      bases: /** @type {{id: string, name: string}[]} */ ([]),
-      // 默认就落在「新建一个知识库…」：设置里配了哪个库都不改这一条（用户明确要求）
-      current: NEW,
+      bases: /** @type {{id: string, name: string, description?: string}[]} */ ([]),
+      // 默认就落在「AI 自动归类（不匹配才新建）」
+      current: AUTO,
       loading: true,
       loaded: false,
       touched: false,
@@ -2550,17 +2566,20 @@ function openAsk(ctx, live, opts) {
       else refresh();
     }
 
-    /** 按现在拿到的库重画下拉：第一项固定是「新建一个知识库…」，已有库排在它后面。 */
+    /** 按现在拿到的库重画下拉：第一项是「AI 自动归类」，第二项是「新建一个知识库…」，已有库排在后面。 */
     function drawKb() {
       if (!select || done) return;
       const idset = new Set(kbState.bases.map((b) => b.id));
-      // 人没动过就一直选「新建」；动过以后原来选的库不在了（清单变了）也落回「新建」
-      if (!kbState.touched) kbState.current = NEW;
-      else if (kbState.current !== NEW && !idset.has(kbState.current)) kbState.current = NEW;
+      // 人没动过就一直选「自动归类」；动过以后原来选的库不在了（清单变了）也落回「自动归类」
+      if (!kbState.touched) kbState.current = AUTO;
+      else if (kbState.current !== AUTO && kbState.current !== NEW && !idset.has(kbState.current)) kbState.current = AUTO;
+      const auto = document.createElement('option');
+      auto.value = AUTO;
+      auto.textContent = ctx.text('archive.auto_kb');
       const fresh = document.createElement('option');
       fresh.value = NEW;
       fresh.textContent = ctx.text('archive.new_kb');
-      const options = [fresh, ...kbState.bases.map((b) => {
+      const options = [auto, fresh, ...kbState.bases.map((b) => {
         const o = document.createElement('option');
         o.value = b.id;
         o.textContent = b.name;
@@ -2714,6 +2733,15 @@ function openAsk(ctx, live, opts) {
           if (nameInput) nameInput.value = name;
         }
         choice = { review: true, mode: 'new', name, taken: kbState.bases.map((b) => b.id) };
+      } else if (picked === AUTO) {
+        const fallbackName = String(nameInput?.value ?? '').trim() || suggestedName(ctx, ids, opts.projectName || '');
+        choice = {
+          review: true,
+          mode: 'auto',
+          name: fallbackName,
+          bases: kbState.bases.map((b) => ({ id: b.id, name: b.name, description: b.description || '' })),
+          taken: kbState.bases.map((b) => b.id),
+        };
       } else if (picked) {
         const label = kbState.bases.find((b) => b.id === picked)?.name ?? picked;
         choice = { review: true, mode: 'existing', kb: picked, label };
@@ -2772,9 +2800,11 @@ async function archive(ctx, ids, choice, hooks = {}) {
     if (canceled()) return { ok: false, key: 'canceled' };
     const isNew = choice?.mode === 'new';
     const isExisting = choice?.mode === 'existing';
-    if (!isNew && !isExisting) return { ok: false, key: 'no_kb' };
+    const isAuto = choice?.mode === 'auto';
+    if (!isNew && !isExisting && !isAuto) return { ok: false, key: 'no_kb' };
     let kb = String(choice.kb ?? '');
-    const newKbName = isNew ? String(choice.name ?? '').trim() : '';
+    const newKbName = isNew || isAuto ? String(choice.name ?? '').trim() : '';
+    const autoBases = isAuto && Array.isArray(choice.bases) ? choice.bases : [];
     if (isExisting && !kb) return { ok: false, key: 'no_kb' };
     if (isNew && !kb && !newKbName) return { ok: false, key: 'kb_name_empty' };
     if (!Array.isArray(ids) || !ids.length) return { ok: true, kb };
@@ -2804,7 +2834,7 @@ async function archive(ctx, ids, choice, hooks = {}) {
       } catch {
         // 同上
       }
-      const made = await summarize(ctx, id, record, tier, signal);
+      const made = await summarize(ctx, id, record, tier, signal, isAuto ? autoBases : null);
       if (canceled()) return { ok: false, key: 'canceled' };
       if (!made.ok) return made;
       try {
@@ -2812,17 +2842,39 @@ async function archive(ctx, ids, choice, hooks = {}) {
       } catch {
         // 同上
       }
-      if (isNew && !kb) {
+      let targetKb = kb;
+      let targetLabel = String(choice?.label || targetKb);
+      if (isAuto) {
+        const route = made.route;
+        const matched = route?.action === 'existing' ? autoBases.find((b) => b.id === route.kbId) : null;
+        if (matched) {
+          targetKb = matched.id;
+          targetLabel = matched.name || matched.id;
+          choice.label = targetLabel;
+        } else {
+          const proposedName = (route?.kbName || newKbName || made.title || localDate()).trim();
+          const proposedDesc = (route?.kbDesc || '').trim();
+          targetKb = await createKb(ctx, proposedName, choice, canceled, signal, proposedDesc);
+          if (canceled()) return { ok: false, key: 'canceled' };
+          if (!targetKb) return { ok: false, key: 'no_kb' };
+          targetLabel = proposedName;
+          choice.label = targetLabel;
+          autoBases.push({ id: targetKb, name: proposedName, description: proposedDesc });
+        }
+        kb = targetKb;
+      } else if (isNew && !kb) {
         choice.kb = await createKb(ctx, newKbName, choice, canceled, signal);
         kb = String(choice.kb ?? '');
         if (canceled()) return { ok: false, key: 'canceled' };
         if (!kb) return { ok: false, key: 'no_kb' };
+        targetKb = kb;
+        targetLabel = String(choice?.label || kb);
       }
       const body = article(ctx, record, made);
       /** @type {string|null} */
       let wrotePath = null;
       try {
-        wrotePath = await addDocument(ctx, kb, id, made.title, body, canceled, signal);
+        wrotePath = await addDocument(ctx, targetKb, id, made.title, body, canceled, signal);
       } catch (err) {
         if (isNew && reasonOf(err) === 'unknown_kb') {
           choice.kb = '';
@@ -2837,8 +2889,8 @@ async function archive(ctx, ids, choice, hooks = {}) {
         hooks.onArticle?.({
           id,
           title: made.title,
-          kb,
-          label: String(choice?.label || kb),
+          kb: targetKb,
+          label: targetLabel,
           path: wrotePath,
           text: body,
         });
@@ -2890,18 +2942,30 @@ async function readRecord(ctx, id, canceled = () => false, signal = null) {
  * 让模型把记录写成文章。模型档位：设置里填了就用 `model`，留空用对话模型（`use: 'chat'`）。
  * 正文超过约 200 KB（UTF-8 字节）时只发最近的一段（从字符边界切，尽量对齐到换行），并让文章开头注明。
  * 核心不设超时，这里带 signal 竞速控超时（默认 120 秒）；若输出整篇被单层 markdown 围栏包住则剥掉外层围栏。
- * @param {any} ctx @param {string} id @param {{text: string}} record @param {string} tier @param {AbortSignal|null} [signal]
- * @returns {Promise<{ok: true, text: string, title: string, partial: boolean}|{ok: false, key: string}>}
+ * @param {any} ctx @param {string} id @param {{text: string, partial?: boolean}} record @param {string} tier @param {AbortSignal|null} [signal]
+ * @param {{id: string, name: string, description?: string}[]|null} [autoBases]
+ * @returns {Promise<{ok: true, text: string, title: string, partial: boolean, route?: {action: 'existing'|'new', kbId?: string, kbName?: string, kbDesc?: string}}|{ok: false, key: string}>}
  */
-async function summarize(ctx, id, record, tier, signal = null) {
+async function summarize(ctx, id, record, tier, signal = null, autoBases = null) {
   const title = titleOf(ctx, id);
   const cut = tailBytes(record.text, RECORD_MAX_BYTES);
+  const partialHint = record.partial === true || cut.cut ? `${ctx.text('archive.partial_prompt')}\n\n` : '';
+  const systemKey = autoBases !== null ? 'archive.system_auto' : 'archive.system';
+  const userText = autoBases !== null
+    ? ctx.text('archive.user_auto', {
+      bases: autoBases.length
+        ? autoBases.map((b) => `- id: ${b.id} | name: ${b.name}${b.description ? ` | desc: ${b.description}` : ''}`).join('\n')
+        : ctx.text('archive.kb_list_empty'),
+      title: title || ctx.text('ask.unknown'),
+      record: `${partialHint}${cut.text}`,
+    })
+    : ctx.text('archive.user', { title: title || ctx.text('ask.unknown'), record: `${partialHint}${cut.text}` });
   /** @type {any} */
   const params = {
     purpose: 'session-archive',
     messages: [
-      { role: 'system', text: ctx.text('archive.system') },
-      { role: 'user', text: ctx.text('archive.user', { title: title || ctx.text('ask.unknown'), record: cut.text }) },
+      { role: 'system', text: ctx.text(systemKey) },
+      { role: 'user', text: userText },
     ],
   };
   if (tier) params.model = tier;
@@ -2910,7 +2974,50 @@ async function summarize(ctx, id, record, tier, signal = null) {
   const raw = typeof (/** @type {any} */ (answer))?.text === 'string' ? /** @type {any} */ (answer).text.trim() : '';
   const body = raw ? stripOuterMarkdownFence(raw) : '';
   if (!body) return { ok: false, key: 'empty_summary' };
+  if (autoBases !== null) {
+    const parsed = parseAutoRoute(body, autoBases, title);
+    if (!parsed.text) return { ok: false, key: 'empty_summary' };
+    return { ok: true, text: parsed.text, title: parsed.title, partial: cut.cut, route: parsed.route };
+  }
   return { ok: true, text: body, title, partial: cut.cut };
+}
+
+/**
+ * 解析 AI 自动归类输出开头的路由头（以 `---` 分隔正文）。
+ * 若模型未按格式输出路由头，则安全回退为新建库并原样保留正文。
+ * @param {string} rawBody
+ * @param {{id: string, name: string, description?: string}[]} bases
+ * @param {string} fallbackTitle
+ * @returns {{text: string, title: string, route: {action: 'existing'|'new', kbId?: string, kbName?: string, kbDesc?: string}}}
+ */
+function parseAutoRoute(rawBody, bases, fallbackTitle) {
+  const normalized = String(rawBody ?? '').replace(/\r\n/g, '\n');
+  const sep = normalized.match(/^---\s*$/m);
+  if (!sep || sep.index === undefined) {
+    return { text: normalized.trim(), title: fallbackTitle, route: { action: 'new' } };
+  }
+  const head = normalized.slice(0, sep.index).trim();
+  if (!/^KB_ACTION\s*:/im.test(head)) {
+    return { text: normalized.trim(), title: fallbackTitle, route: { action: 'new' } };
+  }
+  const rest = normalized.slice(sep.index + sep[0].length).trim();
+  const get = (/** @type {string} */ key) => {
+    const m = head.match(new RegExp(`^${key}\\s*:\\s*(.*)$`, 'im'));
+    return m ? m[1].trim() : '';
+  };
+  const action = get('KB_ACTION').toLowerCase() === 'existing' ? 'existing' : 'new';
+  const kbId = get('KB_ID');
+  const kbName = get('KB_NAME');
+  const kbDesc = get('KB_DESC');
+  const docTitle = get('DOC_TITLE') || fallbackTitle;
+  const validExisting = action === 'existing' && bases.some((b) => b.id === kbId);
+  return {
+    text: rest,
+    title: docTitle,
+    route: validExisting
+      ? { action: 'existing', kbId }
+      : { action: 'new', kbName, kbDesc },
+  };
 }
 
 /**
@@ -3143,9 +3250,10 @@ async function callCore(ctx, method, params, ms, signal = null) {
  * 若 5 次远程尝试仍撞名，最后追加短时间戳后缀兜底再试 1 次。加后缀时先给后缀留位再截基名，最终编号始终 ≤32。
  * @param {any} ctx @param {string} name @param {any} choice
  * @param {() => boolean} [canceled] @param {AbortSignal|null} [signal]
+ * @param {string} [description]
  * @returns {Promise<string>}
  */
-async function createKb(ctx, name, choice, canceled = () => false, signal = null) {
+async function createKb(ctx, name, choice, canceled = () => false, signal = null, description = '') {
   const taken = new Set(Array.isArray(choice?.taken) ? choice.taken : []);
   const rememberTaken = (/** @type {string} */ id) => {
     taken.add(id);
@@ -3157,7 +3265,8 @@ async function createKb(ctx, name, choice, canceled = () => false, signal = null
   const ms = rpcTimeoutMs(ctx, KB_CREATE_TIMEOUT_MS);
   const tryCreate = async (/** @type {string} */ id) => {
     if (canceled()) throw canceledError();
-    await callCore(ctx, 'kb.create', { kb: id, name, description: ctx.text('archive.kb_description') }, ms, signal);
+    const desc = String(description ?? '').trim() || ctx.text('archive.kb_description');
+    await callCore(ctx, 'kb.create', { kb: id, name, description: desc }, ms, signal);
     if (choice && typeof choice === 'object') choice.label = name;
     return id;
   };
@@ -3264,9 +3373,8 @@ function article(ctx, record, made) {
 }
 
 /**
- * 文档名：`YYYY-MM-DD-<标题slug(≤24字)>-<编号后6位>`，要加序号时接在编号后面。
- * 编号前 8 位是 UUIDv7 的时间戳高位，同一天批量删全撞；改取后 6 位，标题也带上，既好认又不容易撞。
- * 拿不到标题就只用日期和后 6 位。
+ * 文档名：有标题 slug 时用 `YYYY-MM-DD-<标题slug(≤24字)>`（撞名由上层自动加 `-2`、`-3`）；
+ * 拿不到标题时用 `YYYY-MM-DD-<编号后6位>` 避免全撞名。
  * @param {string} id @param {string} [title] @param {number} [n]
  */
 function docBase(id, title = '', n = 1) {
@@ -3274,7 +3382,7 @@ function docBase(id, title = '', n = 1) {
   const digits = String(id ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const tail = digits.slice(-6) || 'session';
   const slug = titleSlug(title);
-  return `${day}${slug ? `-${slug}` : ''}-${tail}${n > 1 ? `-${n}` : ''}`;
+  return `${day}-${slug || tail}${n > 1 ? `-${n}` : ''}`;
 }
 
 /**

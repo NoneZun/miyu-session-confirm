@@ -440,7 +440,7 @@ registerHooks({
     if (url === WHITEBOX_URL) {
       return {
         format: 'module',
-        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, backupBeforeDelete, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
+        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, archive, backupBeforeDelete, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
         shortCircuit: true,
       };
     }
@@ -937,7 +937,9 @@ describe('d. v0.4.8+ 核心契约', () => {
     assert.equal(switchBtn.getAttribute('aria-checked'), 'true');
 
     const select = document.body.querySelector('.sc-select');
-    assert.equal(select.value, '__new__');
+    assert.equal(select.value, '__auto__');
+    select.value = '__new__';
+    select.dispatchEvent(new Event('change'));
     const delBtn = document.body.querySelector('.sc-danger');
     assert.equal(delBtn.disabled, false);
     delBtn.click();
@@ -945,6 +947,80 @@ describe('d. v0.4.8+ 核心契约', () => {
     const choice = await pAsk;
     assert.equal(choice.review, true);
     assert.equal(choice.mode, 'new');
+  });
+
+  it('AI 自动归类：命中已有库直接写入，未命中按主题新建库并去掉文件名 UUID 尾缀', async () => {
+    const created = [];
+    const added = [];
+    let callIdx = 0;
+    const ctx = makeCtx({
+      sessions: {
+        summary: (id) => ({ title: id === 's1' ? 'Miyu Card Padding' : 'Niri Keybind Setup' }),
+      },
+      core: {
+        request: async (op, params) => {
+          if (op === 'session.export') return { text: 'some conversation' };
+          if (op === 'model.call') {
+            callIdx += 1;
+            if (callIdx === 1) {
+              return {
+                text: [
+                  'KB_ACTION: existing',
+                  'KB_ID: miyu-kb',
+                  'KB_NAME:',
+                  'KB_DESC:',
+                  'DOC_TITLE: 右栏卡片内边距修复',
+                  '---',
+                  '# 右栏卡片内边距修复',
+                  '',
+                  '> 一句话结论：补齐水平 12px 内边距。',
+                ].join('\n'),
+              };
+            }
+            return {
+              text: [
+                'KB_ACTION: new',
+                'KB_ID:',
+                'KB_NAME: Arch Linux',
+                'KB_DESC: Arch 与 niri 桌面配置笔记',
+                'DOC_TITLE: niri 快捷键配置',
+                '---',
+                '# niri 快捷键配置',
+                '',
+                '> 一句话结论：整理了工作区切换快捷键。',
+              ].join('\n'),
+            };
+          }
+          if (op === 'blob.put') return { blob: `blob-${callIdx}` };
+          if (op === 'kb.create') {
+            created.push(params);
+            return { ok: true };
+          }
+          if (op === 'kb.add') {
+            added.push(params);
+            return { ok: true };
+          }
+          return {};
+        },
+      },
+    });
+    const choice = {
+      review: true,
+      mode: 'auto',
+      name: 'fallback-name',
+      bases: [{ id: 'miyu-kb', name: 'MiyuWeb', description: 'Miyu 扩展开发' }],
+      taken: ['miyu-kb'],
+    };
+    const res = await mod.archive(ctx, ['s1-abcdef', 's2-123456'], choice);
+    assert.equal(res.ok, true);
+    assert.equal(added.length, 2);
+    assert.equal(added[0].kb, 'miyu-kb');
+    assert.match(added[0].path, /^summaries\/\d{4}-\d{2}-\d{2}-右栏卡片内边距修复\.md$/);
+    assert.equal(created.length, 1);
+    assert.equal(created[0].name, 'Arch Linux');
+    assert.equal(created[0].description, 'Arch 与 niri 桌面配置笔记');
+    assert.equal(added[1].kb, created[0].kb);
+    assert.match(added[1].path, /^summaries\/\d{4}-\d{2}-\d{2}-niri-快捷键配置\.md$/);
   });
 
   it('读库失败时禁用回顾开关并显示 list_failed 提示，仍可直接删除或取消', async () => {
