@@ -1661,27 +1661,14 @@ function showCanceled(ctx, live, task) {
 // —— 左栏底部那条进度小条 ——
 
 /**
- * 小条多宽：照着左栏的实际宽度（元素，其次 CSS 变量 `--left-w`），都拿不到就用 260px；
- * 窗口窄时最多占 60%（不盖满屏），最小 180px。
+ * 右下角进度卡片多宽：默认比原左栏小条略宽（340px）；
+ * 窗口窄时最多占 88%（不盖满屏），最小 220px。
  * @returns {number}
  */
 function stripWidth() {
-  let width = 0;
-  try {
-    const bar = typeof document.querySelector === 'function' ? document.querySelector('.sidebar') : null;
-    if (bar && typeof bar.getBoundingClientRect === 'function') width = bar.getBoundingClientRect().width || 0;
-    if (!width) {
-      const shell = typeof document.querySelector === 'function' ? document.querySelector('.app-shell') : null;
-      if (shell && typeof getComputedStyle === 'function') {
-        width = parseFloat(getComputedStyle(shell).getPropertyValue('--left-w')) || 0;
-      }
-    }
-  } catch {
-    width = 0;
-  }
   const view = Number(globalThis.window?.innerWidth) || 1024;
-  const most = Math.max(180, Math.round(view * 0.6));
-  return Math.round(Math.min(width > 0 ? width : 260, most));
+  const most = Math.max(220, Math.round(view * 0.88));
+  return Math.round(Math.min(340, most));
 }
 
 /** 量出宽度并在像素实际变化时才写入 style.width，避免相同宽度重复写样式触发回流。 @param {any} strip */
