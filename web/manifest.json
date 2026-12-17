@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -78,9 +78,9 @@
         "ja": "会話ゴミ箱モード"
       },
       "description": {
-        "en": "Choose Browser local trash (IndexedDB) or Local/remote trash service (reads ~/.miyu/root/trash/sessions).",
-        "zh": "选择「浏览器本地回收站（IndexedDB）」或「本机/远程回收站服务（读取 ~/.miyu/root/trash/sessions）」。",
-        "ja": "「ブラウザローカルゴミ箱（IndexedDB）」または「ローカル／リモートゴミ箱サービス（~/.miyu/root/trash/sessions を読み取り）」を選択します。"
+        "en": "Choose Browser local trash (IndexedDB) or Trash service (standalone page only; cross-origin requests are blocked by WebUI CSP connect-src 'self').",
+        "zh": "选择「浏览器本地回收站（IndexedDB）」或「回收站服务（仅独立管理页；受 WebUI CSP connect-src 'self' 限制）」。",
+        "ja": "「ブラウザローカルゴミ箱（IndexedDB）」または「ゴミ箱サービス（独立管理ページ専用；WebUI の CSP connect-src 'self' により別ポート通信は制限）」を選択します。"
       }
     },
     "trash_service_url": {
@@ -147,6 +147,25 @@
         "en": "When on, the Trash card stays visible in the right sidebar with a quick-open button, and shows recap progress when active.",
         "zh": "开启后右侧栏「回收站」卡片会一直显示，平时提供快捷打开按钮，有回顾任务时原地显示进度。",
         "ja": "オンにすると右サイドバーの「ゴミ箱」カードが常に表示され、待機中はクイックボタン、振り返り中は進捗を表示します。"
+      }
+    },
+    "archive_timeout_ms": {
+      "type": "number",
+      "integer": true,
+      "default": 120000,
+      "min": 10000,
+      "max": 600000,
+      "applies": "live",
+      "advanced": true,
+      "name": {
+        "en": "Recap timeout (ms)",
+        "zh": "回顾超时时间（毫秒）",
+        "ja": "振り返りタイムアウト（ミリ秒）"
+      },
+      "description": {
+        "en": "Maximum wait time for session.recap and auto-classification requests (10000–600000 ms, default 120000).",
+        "zh": "等待核心 session.recap 与自动归类请求的最长时间（10000–600000 毫秒，默认 120000）。大会话可适当调高。",
+        "ja": "session.recap と自動分類リクエストの最大待機時間（10000〜600000 ミリ秒、既定 120000）。長い会話では大きめに設定してください。"
       }
     }
   },
@@ -264,9 +283,9 @@
         },
         "trash_mode": {
           "name": "会话回收站模式",
-          "desc": "选择「浏览器本地回收站（IndexedDB）」或「本机/远程回收站服务（读取 ~/.miyu/root/trash/sessions）」。",
+          "desc": "选择「浏览器本地回收站（IndexedDB）」或「回收站服务（仅独立管理页；受 WebUI CSP 限制）」。",
           "browser": "浏览器本地回收站（IndexedDB）",
-          "service": "本机/远程回收站服务"
+          "service": "回收站服务（仅独立管理页）"
         },
         "trash_service_url": {
           "name": "回收站服务地址",
@@ -294,7 +313,7 @@
         "open_button": "打开回收站",
         "mode": {
           "browser": "浏览器回收站",
-          "service": "回收站服务"
+          "service": "回收站服务（仅独立管理页）"
         },
         "switch_mode": "切换模式",
         "switch_to_browser": "切回浏览器回收站",
@@ -454,9 +473,9 @@
         },
         "trash_mode": {
           "name": "Session trash mode",
-          "desc": "Choose Browser local trash (IndexedDB) or Local/remote trash service (reads ~/.miyu/root/trash/sessions).",
+          "desc": "Choose Browser local trash (IndexedDB) or Trash service (standalone page only; blocked by WebUI CSP).",
           "browser": "Browser local trash (IndexedDB)",
-          "service": "Local/remote trash service"
+          "service": "Trash service (standalone page only)"
         },
         "trash_service_url": {
           "name": "Trash service URL",
@@ -484,7 +503,7 @@
         "open_button": "Open Trash",
         "mode": {
           "browser": "Browser trash",
-          "service": "Trash service"
+          "service": "Trash service (standalone only)"
         },
         "switch_mode": "Switch mode",
         "switch_to_browser": "Switch to browser trash",
@@ -644,9 +663,9 @@
         },
         "trash_mode": {
           "name": "会話ゴミ箱モード",
-          "desc": "「ブラウザローカルゴミ箱（IndexedDB）」または「ローカル／リモートゴミ箱サービス（~/.miyu/root/trash/sessions を読み取り）」を選択します。",
+          "desc": "「ブラウザローカルゴミ箱（IndexedDB）」または「ゴミ箱サービス（独立管理ページ専用；WebUI の CSP により制限）」を選択します。",
           "browser": "ブラウザローカルゴミ箱（IndexedDB）",
-          "service": "ローカル／リモートゴミ箱サービス"
+          "service": "ゴミ箱サービス（独立管理ページ専用）"
         },
         "trash_service_url": {
           "name": "ゴミ箱サービス URL",
@@ -674,7 +693,7 @@
         "open_button": "ゴミ箱を開く",
         "mode": {
           "browser": "ブラウザゴミ箱",
-          "service": "ゴミ箱サービス"
+          "service": "ゴミ箱サービス（独立管理ページ専用）"
         },
         "switch_mode": "モード切替",
         "switch_to_browser": "ブラウザゴミ箱に戻す",
