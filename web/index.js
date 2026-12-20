@@ -74,17 +74,19 @@ const HINT_HIDE_MS = 4000;
 /** 入口动态 import 失败后诊断 fetch 的默认超时（毫秒） */
 const DIAG_FETCH_TIMEOUT_MS = 4000;
 
-/** 会话回收站：IndexedDB 库名、表名、默认服务地址与保留条数上限 */
+/** 回顾超时设置范围（毫秒） */
+const ARCHIVE_TIMEOUT_MIN_MS = 10000;
+const ARCHIVE_TIMEOUT_MAX_MS = 600000;
+
+/** 会话回收站（纯浏览器 IndexedDB）：库名、表名与保留条数上限 */
 const TRASH_DB_NAME = 'miyu-session-confirm-trash';
 const TRASH_DB_VERSION = 1;
 const TRASH_STORE_NAME = 'sessions';
-const TRASH_DEFAULT_URL = 'http://127.0.0.1:18731';
 const TRASH_DEFAULT_MAX_ITEMS = 20;
 const TRASH_MAX_ITEMS_LIMIT = 200;
 const TRASH_CHUNK_BYTES = 64 * 1024;
 const TRASH_EXPORT_TIMEOUT_MS = 10000;
-const TRASH_SERVICE_TIMEOUT_MS = 10000;
-const TRASH_BRIDGE_CMD = 'node ~/.miyu/opt/session-confirm/bridge/trash-bridge.mjs';
+const TRASH_CLEAR_CONFIRM_MS = 4000;
 
 /** raceTimeout 超时与中止记号：和正常回应区分开 */
 const TIMEOUT = Symbol('session-confirm.timeout');
@@ -267,25 +269,11 @@ function mountSettings(ctx, live) {
     const model = modelPicker(ctx, kit, live);
     const modelRow = kit.row({ name: ctx.text('setting.model.name'), desc: ctx.text('setting.model.desc'), control: model.el });
 
-    const trashModeCtrl = trashModeSetting(ctx, kit, live);
-    const trashModeRow = kit.row({
-      name: ctx.text('setting.trash_mode.name'),
-      desc: ctx.text('setting.trash_mode.desc'),
-      control: trashModeCtrl.el,
-    });
-
-    const trashUrlCtrl = trashUrlSetting(ctx, kit, live);
-    const trashUrlRow = kit.row({
-      name: ctx.text('setting.trash_service_url.name'),
-      desc: ctx.text('setting.trash_service_url.desc'),
-      control: trashUrlCtrl.el,
-    });
-
-    const trashTokenCtrl = trashTokenSetting(ctx, kit, live);
-    const trashTokenRow = kit.row({
-      name: ctx.text('setting.trash_service_token.name'),
-      desc: ctx.text('setting.trash_service_token.desc'),
-      control: trashTokenCtrl.el,
+    const archiveTimeoutCtrl = archiveTimeoutSetting(ctx, kit, live);
+    const archiveTimeoutRow = kit.row({
+      name: ctx.text('setting.archive_timeout_ms.name'),
+      desc: ctx.text('setting.archive_timeout_ms.desc'),
+      control: archiveTimeoutCtrl.el,
     });
 
     const trashMaxCtrl = trashMaxItemsSetting(ctx, kit, live);
@@ -307,9 +295,7 @@ function mountSettings(ctx, live) {
       askRow,
       kbRow,
       modelRow,
-      trashModeRow,
-      trashUrlRow,
-      trashTokenRow,
+      archiveTimeoutRow,
       trashMaxRow,
       trashPinRow,
     );
@@ -343,9 +329,7 @@ function mountSettings(ctx, live) {
         ask.sync(cfg.ask);
         kb.sync(cfg.kb);
         model.sync(cfg.model);
-        trashModeCtrl.sync(cfg.trash_mode);
-        trashUrlCtrl.sync(cfg.trash_service_url);
-        trashTokenCtrl.sync(cfg.trash_service_token);
+        archiveTimeoutCtrl.sync(cfg.archive_timeout_ms);
         trashMaxCtrl.sync(cfg.trash_max_items);
         trashPinCtrl.sync(cfg.trash_card_pin);
       });
@@ -369,7 +353,7 @@ function mountSettings(ctx, live) {
   ctx.slots.mount('settings.package', {
     id: 'session-confirm',
     key: ctx.id,
-    keys: ['ask', 'kb', 'model', 'trash_mode', 'trash_service_url', 'trash_service_token', 'trash_max_items', 'trash_card_pin'],
+    keys: ['ask', 'kb', 'model', 'archive_timeout_ms', 'trash_max_items', 'trash_card_pin'],
     render: settingsBlock,
   });
 }
@@ -854,20 +838,18 @@ async function wrapOneEntry(ctx, live, entry) {
       // 已经收回了、开关关着：原样调用，一点都不介入
       if (live.closed) return original.apply(this, args);
       if (!askOn(ctx)) {
-        if (trashMode(ctx) === 'browser') {
-          if (entry.project) {
-            const pIds = projectIds(ctx, this, args[0]);
-            if (Array.isArray(pIds) && pIds.length) await backupBeforeDelete(ctx, live, pIds);
-          } else if (entry.current) {
-            const curId = typeof this?.current === 'string' ? this.current : '';
-            if (curId && curId !== GALLERY && !this?.store?.sessions?.get?.(curId)?.gone) {
-              await backupBeforeDelete(ctx, live, [curId]);
-            }
-          } else {
-            const raw = Array.isArray(args[0]) ? args[0] : null;
-            const wanted = raw ? [...new Set(raw.filter(Boolean))] : [];
-            if (wanted.length) await backupBeforeDelete(ctx, live, wanted);
+        if (entry.project) {
+          const pIds = projectIds(ctx, this, args[0]);
+          if (Array.isArray(pIds) && pIds.length) await backupBeforeDelete(ctx, live, pIds);
+        } else if (entry.current) {
+          const curId = typeof this?.current === 'string' ? this.current : '';
+          if (curId && curId !== GALLERY && !this?.store?.sessions?.get?.(curId)?.gone) {
+            await backupBeforeDelete(ctx, live, [curId]);
           }
+        } else {
+          const raw = Array.isArray(args[0]) ? args[0] : null;
+          const wanted = raw ? [...new Set(raw.filter(Boolean))] : [];
+          if (wanted.length) await backupBeforeDelete(ctx, live, wanted);
         }
         if (!entry.project && !entry.current && typeof this?.on?.removeMany === 'function') {
           const raw = Array.isArray(args[0]) ? args[0] : null;
@@ -3617,34 +3599,46 @@ function inertOthers(layer) {
   };
 }
 
-// —— 会话回收站：设置控件、左下角入口、IndexedDB 备份/恢复、桥接服务与弹窗 ——
+// —— 会话回收站（纯浏览器 IndexedDB）：设置控件、左下角入口、备份/恢复与弹窗 ——
 
-/** 当前回收站模式：仅允许 'browser' | 'service'，默认 'browser'。 @param {any} ctx */
-function trashMode(ctx) {
-  return ctx?.config?.trash_mode === 'service' ? 'service' : 'browser';
-}
-
-/** 回收站服务基地址（去掉末尾斜杠）。 @param {any} ctx */
-function trashServiceUrl(ctx) {
-  const raw = String(ctx?.config?.trash_service_url ?? '').trim().replace(/\/+$/, '');
-  return raw || TRASH_DEFAULT_URL;
-}
-
-/** 判断目标 URL 是否与当前网页不同源（跨端口/跨域名时宿主 CSP connect-src 'self' 会拦截 fetch）。 @param {string} baseUrl */
-function isCrossOriginUrl(baseUrl) {
-  try {
-    const origin = typeof window !== 'undefined' ? window.location?.origin : '';
-    if (!origin || origin === 'null') return false;
-    const parsed = new URL(baseUrl, window.location.href);
-    return parsed.origin !== origin;
-  } catch {
-    return false;
-  }
-}
-
-/** 回收站服务 Bearer Token（可空）。 @param {any} ctx */
-function trashServiceToken(ctx) {
-  return String(ctx?.config?.trash_service_token ?? '').trim();
+/** 设置页：回顾超时时间（毫秒），钳位到 [10000, 600000]。 @param {any} ctx @param {any} kit @param {any} live */
+function archiveTimeoutSetting(ctx, kit, live) {
+  const clampVal = (/** @type {any} */ v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return ARCHIVE_TIMEOUT_MS;
+    return Math.max(ARCHIVE_TIMEOUT_MIN_MS, Math.min(ARCHIVE_TIMEOUT_MAX_MS, Math.trunc(n)));
+  };
+  let current = clampVal(ctx?.config?.archive_timeout_ms ?? ctx?.config?.archiveTimeoutMs);
+  let saveSeq = 0;
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = String(ARCHIVE_TIMEOUT_MIN_MS);
+  input.max = String(ARCHIVE_TIMEOUT_MAX_MS);
+  input.step = '5000';
+  input.className = 'sc-input';
+  input.setAttribute('aria-label', ctx.text('setting.archive_timeout_ms.name'));
+  input.value = String(current);
+  input.addEventListener('change', async () => {
+    const next = clampVal(input.value);
+    input.value = String(next);
+    const prev = current;
+    current = next;
+    const mySeq = ++saveSeq;
+    const ok = await saveSetting(ctx, kit, { archive_timeout_ms: next }, live, () => saveSeq !== mySeq);
+    if (!ok && saveSeq === mySeq && !live.closed) {
+      current = prev;
+      input.value = String(prev);
+    }
+  });
+  return {
+    el: input,
+    sync(/** @type {any} */ val) {
+      const next = clampVal(val);
+      if (next === current) return;
+      current = next;
+      input.value = String(next);
+    },
+  };
 }
 
 /** 浏览器回收站最大保留条数，钳位到 [1, 200]，默认 20。 @param {any} ctx */
@@ -3686,109 +3680,7 @@ function trashCardPinSetting(ctx, kit, live) {
   };
 }
 
-/** 设置页：回收站模式下拉。 @param {any} ctx @param {any} kit @param {any} live */
-function trashModeSetting(ctx, kit, live) {
-  let current = trashMode(ctx);
-  let saveSeq = 0;
-  const sel = document.createElement('select');
-  sel.className = 'set-select';
-  sel.setAttribute('aria-label', ctx.text('setting.trash_mode.name'));
-  for (const [val, label] of [
-    ['browser', ctx.text('setting.trash_mode.browser')],
-    ['service', ctx.text('setting.trash_mode.service')],
-  ]) {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = label;
-    sel.append(opt);
-  }
-  sel.value = current;
-  sel.addEventListener('change', async () => {
-    const next = sel.value === 'service' ? 'service' : 'browser';
-    const prev = current;
-    current = next;
-    const mySeq = ++saveSeq;
-    const ok = await saveSetting(ctx, kit, { trash_mode: next }, live, () => saveSeq !== mySeq);
-    if (!ok && saveSeq === mySeq && !live.closed) {
-      current = prev;
-      sel.value = prev;
-    }
-  });
-  return {
-    el: sel,
-    sync(/** @type {any} */ val) {
-      const next = val === 'service' ? 'service' : 'browser';
-      if (next === current) return;
-      current = next;
-      sel.value = next;
-    },
-  };
-}
 
-/** 设置页：回收站服务地址输入。 @param {any} ctx @param {any} kit @param {any} live */
-function trashUrlSetting(ctx, kit, live) {
-  let current = trashServiceUrl(ctx);
-  let saveSeq = 0;
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'sc-input';
-  input.placeholder = ctx.text('setting.trash_service_url.hint');
-  input.setAttribute('aria-label', ctx.text('setting.trash_service_url.name'));
-  input.value = current;
-  input.addEventListener('change', async () => {
-    const next = input.value.trim().replace(/\/+$/, '') || TRASH_DEFAULT_URL;
-    input.value = next;
-    const prev = current;
-    current = next;
-    const mySeq = ++saveSeq;
-    const ok = await saveSetting(ctx, kit, { trash_service_url: next }, live, () => saveSeq !== mySeq);
-    if (!ok && saveSeq === mySeq && !live.closed) {
-      current = prev;
-      input.value = prev;
-    }
-  });
-  return {
-    el: input,
-    sync(/** @type {any} */ val) {
-      const next = String(val ?? '').trim().replace(/\/+$/, '') || TRASH_DEFAULT_URL;
-      if (next === current) return;
-      current = next;
-      input.value = next;
-    },
-  };
-}
-
-/** 设置页：回收站服务 Token 输入。 @param {any} ctx @param {any} kit @param {any} live */
-function trashTokenSetting(ctx, kit, live) {
-  let current = trashServiceToken(ctx);
-  let saveSeq = 0;
-  const input = document.createElement('input');
-  input.type = 'password';
-  input.className = 'sc-input';
-  input.placeholder = ctx.text('setting.trash_service_token.hint');
-  input.setAttribute('aria-label', ctx.text('setting.trash_service_token.name'));
-  input.value = current;
-  input.addEventListener('change', async () => {
-    const next = input.value.trim();
-    const prev = current;
-    current = next;
-    const mySeq = ++saveSeq;
-    const ok = await saveSetting(ctx, kit, { trash_service_token: next }, live, () => saveSeq !== mySeq);
-    if (!ok && saveSeq === mySeq && !live.closed) {
-      current = prev;
-      input.value = prev;
-    }
-  });
-  return {
-    el: input,
-    sync(/** @type {any} */ val) {
-      const next = String(val ?? '').trim();
-      if (next === current) return;
-      current = next;
-      input.value = next;
-    },
-  };
-}
 
 /** 设置页：浏览器回收站最大保留条数。 @param {any} ctx @param {any} kit @param {any} live */
 function trashMaxItemsSetting(ctx, kit, live) {
@@ -3878,7 +3770,7 @@ function syncSideCardIdle(ctx, live) {
     row.className = 'sc-side-idle';
     const label = document.createElement('span');
     label.className = 'sc-side-idle-label';
-    label.textContent = ctx.text(trashMode(ctx) === 'service' ? 'trash.mode.service' : 'trash.mode.browser');
+    label.textContent = ctx.text('trash.mode.browser');
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'sc-btn sc-side-open-btn';
@@ -4175,7 +4067,7 @@ function turnsOf(ctx, id) {
  * @param {any} ctx @param {any} live @param {string[]} ids
  */
 async function backupBeforeDelete(ctx, live, ids) {
-  if (live?.closed || trashMode(ctx) !== 'browser') return;
+  if (live?.closed) return;
   if (!Array.isArray(ids) || !ids.length) return;
   if (!hasIndexedDb() || typeof fetch !== 'function') return;
   const token = readWebAuthToken();
@@ -4268,78 +4160,57 @@ async function restoreBrowserTrashItem(ctx, id) {
 
   const closeRes = await callCore(ctx, 'blob.close', { upload: uploadId }, timeout);
   const blobId = closeRes?.blob ?? closeRes?.id ?? openRes?.blob ?? uploadId;
-  await callCore(ctx, 'session.import', { blob: blobId }, timeout);
+  const importRes = await callCore(ctx, 'session.import', { blob: blobId }, timeout);
   await deleteBrowserTrashItem(id);
-  return item;
+  const restoredSessionId = String(
+    importRes?.main ??
+      importRes?.session ??
+      (Array.isArray(importRes?.sessions) ? importRes.sessions[0] : '') ??
+      item.sessionId ??
+      '',
+  ).trim();
+  return { ...item, restoredSessionId };
 }
 
-/** 调回收站桥接服务（带可选 Bearer Token）。 @param {any} ctx @param {string} path @param {RequestInit} [init] */
-async function fetchTrashService(ctx, path, init = {}) {
-  if (typeof fetch !== 'function') {
-    throw Object.assign(new Error(ctx.text('warn.no_fetch')), { kind: 'network' });
-  }
-  const baseUrl = trashServiceUrl(ctx);
-  const token = trashServiceToken(ctx);
-  /** @type {Record<string, string>} */
-  const headers = { ...(/** @type {any} */ (init.headers ?? {})) };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const url = `${baseUrl}${path}`;
-  const timeout = rpcTimeoutMs(ctx, TRASH_SERVICE_TIMEOUT_MS);
+/** 回收站存储适配层（当前固定为浏览器 IndexedDB，后续核心提供原生回收站 RPC 时可直接替换此层）。 */
+const browserTrashStore = {
+  isAvailable: hasIndexedDb,
+  list: listBrowserTrash,
+  get: getBrowserTrashItem,
+  save: saveBrowserTrashItem,
+  remove: deleteBrowserTrashItem,
+  clear: clearBrowserTrash,
+  restore: restoreBrowserTrashItem,
+};
 
-  let res;
-  try {
-    res = await raceTimeout(fetch(url, { ...init, headers }), timeout);
-  } catch (err) {
-    throw Object.assign(err instanceof Error ? err : new Error(why(err)), { kind: 'network', url: baseUrl });
-  }
-  if (res === TIMEOUT) {
-    throw Object.assign(new Error('timeout'), { kind: 'network', url: baseUrl });
-  }
-  if (res.status === 401 || res.status === 403) {
-    throw Object.assign(new Error(`HTTP ${res.status}`), { kind: 'unauthorized', status: res.status, url: baseUrl });
-  }
-  if (!res.ok) {
-    let detail = `HTTP ${res.status}`;
-    try {
-      const body = await res.json();
-      if (body?.error || body?.message) detail = String(body.error || body.message);
-    } catch {
-      // 忽略非 JSON 错误体
+/** 宿主是否支持从插件直接切到指定会话。 @param {any} ctx */
+function canOpenSession(ctx) {
+  const s = ctx?.sessions;
+  return Boolean(
+    s &&
+      (typeof s.open === 'function' ||
+        typeof s.select === 'function' ||
+        typeof s.activate === 'function' ||
+        typeof s.focus === 'function'),
+  );
+}
+
+/** 尝试调用宿主 `ctx.sessions` 切到恢复出来的会话。 @param {any} ctx @param {string} sessionId */
+function openRestoredSession(ctx, sessionId) {
+  if (!sessionId) return false;
+  const s = ctx?.sessions;
+  if (!s) return false;
+  for (const fn of ['open', 'select', 'activate', 'focus']) {
+    if (typeof s[fn] === 'function') {
+      try {
+        s[fn](sessionId);
+        return true;
+      } catch {
+        // 忽略单个入口异常，继续尝试其他可用方法
+      }
     }
-    throw Object.assign(new Error(detail), { kind: 'http', status: res.status, url: baseUrl });
   }
-  const text = await res.text();
-  if (!text) return {};
-  try {
-    return JSON.parse(text);
-  } catch {
-    return {};
-  }
-}
-
-/** 列出服务模式回收站条目。 @param {any} ctx */
-async function listServiceTrash(ctx) {
-  const data = await fetchTrashService(ctx, '/trash', { method: 'GET' });
-  const rawList = Array.isArray(data)
-    ? data
-    : Array.isArray(data?.items)
-      ? data.items
-      : Array.isArray(data?.sessions)
-        ? data.sessions
-        : [];
-  return rawList
-    .filter(Boolean)
-    .map((/** @type {any} */ raw) => ({
-      id: String(raw.id ?? raw.name ?? ''),
-      sessionId: String(raw.sessionId ?? raw.session ?? raw.id ?? ''),
-      title: String(raw.title ?? raw.name ?? '').trim(),
-      deletedAt:
-        Number(raw.deletedAt ?? raw.deleted_at ?? raw.mtime ?? 0) ||
-        (typeof raw.deletedAt === 'string' ? Date.parse(raw.deletedAt) || 0 : 0),
-      size: Number(raw.size ?? raw.bytes ?? 0) || 0,
-      turns: Number(raw.turns ?? raw.turnCount ?? 0) || 0,
-    }))
-    .sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+  return false;
 }
 
 /** 格式化字节数。 @param {number} bytes */
@@ -4364,9 +4235,9 @@ function formatTrashTime(ts) {
 }
 
 /**
- * 打开「会话回收站」弹窗：
+ * 打开「会话回收站」弹窗（纯浏览器 IndexedDB）：
  * - 复用 `inertOthers`、焦点陷阱、`isComposing` Esc 防误关、遮罩拖选防误关
- * - 支持 `browser`（IndexedDB）与 `service`（`trash-bridge.mjs`）两种模式切换、恢复、彻底删除与清空
+ * - 支持按标题搜索过滤、恢复并快捷打开、单条彻底删除以及二次确认清空
  * @param {any} ctx @param {any} live
  */
 function openTrash(ctx, live) {
@@ -4380,12 +4251,14 @@ function openTrash(ctx, live) {
     return;
   }
 
-  let mode = trashMode(ctx);
   /** @type {any[]} */
   let items = [];
+  let searchQuery = '';
   let loading = false;
   let busy = false;
-  let hasServiceError = false;
+  let confirmingClear = false;
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let clearConfirmTimer = null;
 
   const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const layer = document.createElement('div');
@@ -4409,14 +4282,11 @@ function openTrash(ctx, live) {
   titleEl.textContent = ctx.text('trash.title');
   const badgeEl = document.createElement('span');
   badgeEl.className = 'sc-trash-badge';
+  badgeEl.textContent = ctx.text('trash.mode.browser');
   titleWrap.append(titleEl, badgeEl);
 
   const headActions = document.createElement('div');
   headActions.className = 'sc-trash-head-actions';
-  const switchBtn = document.createElement('button');
-  switchBtn.type = 'button';
-  switchBtn.className = 'sc-btn';
-  switchBtn.textContent = ctx.text('trash.switch_mode');
   const refreshBtn = document.createElement('button');
   refreshBtn.type = 'button';
   refreshBtn.className = 'sc-btn';
@@ -4425,8 +4295,17 @@ function openTrash(ctx, live) {
   clearBtn.type = 'button';
   clearBtn.className = 'sc-btn sc-danger';
   clearBtn.textContent = ctx.text('trash.clear');
-  headActions.append(switchBtn, refreshBtn, clearBtn);
+  headActions.append(refreshBtn, clearBtn);
   head.append(titleWrap, headActions);
+
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'sc-trash-search-wrap';
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'sc-input sc-trash-search';
+  searchInput.placeholder = ctx.text('trash.search_placeholder');
+  searchInput.setAttribute('aria-label', ctx.text('trash.search_placeholder'));
+  searchWrap.append(searchInput);
 
   const statusBox = document.createElement('div');
   statusBox.className = 'sc-trash-status';
@@ -4443,7 +4322,7 @@ function openTrash(ctx, live) {
   closeBtn.textContent = ctx.text('button.close');
   foot.append(closeBtn);
 
-  card.append(head, statusBox, body, foot);
+  card.append(head, searchWrap, statusBox, body, foot);
   layer.append(card);
 
   const clearChildren = (/** @type {HTMLElement} */ el) => {
@@ -4451,12 +4330,22 @@ function openTrash(ctx, live) {
     el.textContent = '';
   };
 
+  const resetClearConfirm = () => {
+    if (clearConfirmTimer !== null) {
+      clearTimeout(clearConfirmTimer);
+      clearConfirmTimer = null;
+    }
+    confirmingClear = false;
+    clearBtn.textContent = ctx.text('trash.clear');
+    clearBtn.classList.remove('is-confirming');
+  };
+
   const clearStatus = () => {
     clearChildren(statusBox);
     statusBox.hidden = true;
   };
 
-  /** @param {string} msg @param {boolean} [isError] @param {{cmd?: string, stopHint?: string, openUrl?: string, offerBrowserSwitch?: boolean}} [opts] */
+  /** @param {string} msg @param {boolean} [isError] @param {{openSessionId?: string}} [opts] */
   const showStatus = (msg, isError = false, opts = {}) => {
     clearChildren(statusBox);
     const alert = document.createElement('div');
@@ -4465,38 +4354,18 @@ function openTrash(ctx, live) {
     p.className = isError ? 'sc-note sc-error' : 'sc-note';
     p.textContent = msg;
     alert.append(p);
-    if (opts.cmd) {
-      const code = document.createElement('code');
-      code.className = 'sc-trash-cmd';
-      code.textContent = opts.cmd;
-      alert.append(code);
-    }
-    if (opts.stopHint) {
-      const hint = document.createElement('p');
-      hint.className = isError ? 'sc-note sc-error sc-trash-stop-hint' : 'sc-note sc-trash-stop-hint';
-      hint.textContent = opts.stopHint;
-      alert.append(hint);
-    }
-    if (opts.openUrl || opts.offerBrowserSwitch) {
+    if (opts.openSessionId && canOpenSession(ctx)) {
       const row = document.createElement('div');
       row.className = 'sc-trash-alert-actions';
-      if (opts.openUrl) {
-        const link = document.createElement('a');
-        link.className = 'sc-btn sc-btn-primary sc-trash-open';
-        link.href = opts.openUrl;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        link.textContent = ctx.text('trash.open_bridge_page');
-        row.append(link);
-      }
-      if (opts.offerBrowserSwitch) {
-        const sw = document.createElement('button');
-        sw.type = 'button';
-        sw.className = 'sc-btn';
-        sw.textContent = ctx.text('trash.switch_to_browser');
-        sw.addEventListener('click', () => switchMode('browser'));
-        row.append(sw);
-      }
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'sc-btn sc-btn-primary';
+      openBtn.textContent = ctx.text('trash.open_session');
+      openBtn.addEventListener('click', () => {
+        openRestoredSession(ctx, opts.openSessionId || '');
+        shut();
+      });
+      row.append(openBtn);
       alert.append(row);
     }
     statusBox.append(alert);
@@ -4504,11 +4373,11 @@ function openTrash(ctx, live) {
   };
 
   const syncHeader = () => {
-    badgeEl.textContent = ctx.text(mode === 'service' ? 'trash.mode.service' : 'trash.mode.browser');
-    clearBtn.hidden = mode !== 'browser';
-    clearBtn.disabled = mode !== 'browser' || loading || busy || !items.length;
-    switchBtn.disabled = loading || busy;
+    badgeEl.textContent = ctx.text('trash.mode.browser');
+    clearBtn.disabled = loading || busy || !items.length;
     refreshBtn.disabled = loading || busy;
+    searchInput.disabled = loading || busy;
+    if (!items.length && confirmingClear) resetClearConfirm();
   };
 
   const renderList = () => {
@@ -4522,16 +4391,26 @@ function openTrash(ctx, live) {
       return;
     }
     if (!items.length) {
-      if (mode === 'service' && hasServiceError) return;
       const p = document.createElement('p');
       p.className = 'sc-note sc-trash-empty';
       p.textContent = ctx.text('trash.empty');
       body.append(p);
       return;
     }
+    const needle = searchQuery.trim().toLowerCase();
+    const visible = needle
+      ? items.filter((item) => String(item.title || ctx.text('ask.unknown')).toLowerCase().includes(needle))
+      : items;
+    if (!visible.length) {
+      const p = document.createElement('p');
+      p.className = 'sc-note sc-trash-empty';
+      p.textContent = ctx.text('trash.search_empty');
+      body.append(p);
+      return;
+    }
     const ul = document.createElement('ul');
     ul.className = 'sc-trash-list';
-    for (const item of items) {
+    for (const item of visible) {
       const li = document.createElement('li');
       li.className = 'sc-trash-item';
 
@@ -4573,47 +4452,23 @@ function openTrash(ctx, live) {
     body.append(ul);
   };
 
-  /** @param {any} err */
-  const showServiceError = (err) => {
-    hasServiceError = true;
-    if (err?.kind === 'unauthorized') {
-      showStatus(ctx.text('trash.service_unauthorized'), true, { offerBrowserSwitch: true });
-    } else if (err?.kind === 'network') {
-      const url = trashServiceUrl(ctx);
-      const cross = isCrossOriginUrl(url);
-      showStatus(ctx.text(cross ? 'trash.service_csp_blocked' : 'trash.service_unreachable', { url }), true, {
-        openUrl: cross ? url : undefined,
-        cmd: TRASH_BRIDGE_CMD,
-        stopHint: ctx.text('trash.service_stop_hint'),
-        offerBrowserSwitch: true,
-      });
-    } else {
-      showStatus(ctx.text('trash.service_error', { why: why(err) || ctx.text('trash.unknown_error') }), true, {
-        offerBrowserSwitch: true,
-      });
-    }
-  };
-
   const loadList = async (keepStatus = false) => {
     if (closed || live.closed) return;
+    resetClearConfirm();
     loading = true;
-    hasServiceError = false;
     if (!keepStatus) clearStatus();
     renderList();
     try {
-      if (mode === 'service') {
-        items = await listServiceTrash(ctx);
-      } else if (!hasIndexedDb()) {
+      if (!browserTrashStore.isAvailable()) {
         items = [];
         showStatus(ctx.text('trash.browser_unsupported'), true);
       } else {
-        items = await listBrowserTrash();
+        items = await browserTrashStore.list();
       }
     } catch (err) {
       items = [];
       if (!closed && !live.closed) {
-        if (mode === 'service') showServiceError(err);
-        else showStatus(why(err) || ctx.text('trash.unknown_error'), true);
+        showStatus(why(err) || ctx.text('trash.unknown_error'), true);
       }
     } finally {
       loading = false;
@@ -4621,21 +4476,10 @@ function openTrash(ctx, live) {
     }
   };
 
-  /** @param {'browser'|'service'} nextMode */
-  const switchMode = async (nextMode) => {
-    if (closed || live.closed || busy) return;
-    mode = nextMode;
-    try {
-      await ctx.packages?.set?.(ctx.id, { config: { trash_mode: nextMode } });
-    } catch {
-      // 设置保存失败不阻止当次弹窗切换
-    }
-    await loadList();
-  };
-
   /** @param {any} item @param {HTMLButtonElement} restoreBtn @param {HTMLButtonElement} purgeBtn */
   const handleRestore = async (item, restoreBtn, purgeBtn) => {
     if (closed || live.closed || busy) return;
+    resetClearConfirm();
     busy = true;
     restoreBtn.disabled = true;
     purgeBtn.disabled = true;
@@ -4643,22 +4487,14 @@ function openTrash(ctx, live) {
     syncHeader();
     try {
       const title = item.title || ctx.text('ask.unknown');
-      if (mode === 'service') {
-        await fetchTrashService(ctx, `/trash/${encodeURIComponent(item.id)}/restore`, { method: 'POST' });
-        items = items.filter((x) => x.id !== item.id);
-        showStatus(ctx.text('trash.restore_ok_service', { title }), false);
-      } else {
-        await restoreBrowserTrashItem(ctx, item.id);
-        items = items.filter((x) => x.id !== item.id);
-        showStatus(ctx.text('trash.restore_ok_browser', { title }), false);
-      }
+      const restored = await browserTrashStore.restore(ctx, item.id);
+      items = items.filter((x) => x.id !== item.id);
+      showStatus(ctx.text('trash.restore_ok_browser', { title }), false, {
+        openSessionId: restored?.restoredSessionId || item.sessionId || '',
+      });
     } catch (err) {
       if (!closed && !live.closed) {
-        if (mode === 'service' && (err?.kind === 'unauthorized' || err?.kind === 'network')) {
-          showServiceError(err);
-        } else {
-          showStatus(ctx.text('trash.restore_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
-        }
+        showStatus(ctx.text('trash.restore_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
       }
     } finally {
       busy = false;
@@ -4669,25 +4505,18 @@ function openTrash(ctx, live) {
   /** @param {any} item @param {HTMLButtonElement} restoreBtn @param {HTMLButtonElement} purgeBtn */
   const handlePurge = async (item, restoreBtn, purgeBtn) => {
     if (closed || live.closed || busy) return;
+    resetClearConfirm();
     busy = true;
     restoreBtn.disabled = true;
     purgeBtn.disabled = true;
     purgeBtn.textContent = ctx.text('trash.purging');
     syncHeader();
     try {
-      if (mode === 'service') {
-        await fetchTrashService(ctx, `/trash/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-      } else {
-        await deleteBrowserTrashItem(item.id);
-      }
+      await browserTrashStore.remove(item.id);
       items = items.filter((x) => x.id !== item.id);
     } catch (err) {
       if (!closed && !live.closed) {
-        if (mode === 'service' && (err?.kind === 'unauthorized' || err?.kind === 'network')) {
-          showServiceError(err);
-        } else {
-          showStatus(ctx.text('trash.purge_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
-        }
+        showStatus(ctx.text('trash.purge_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
       }
     } finally {
       busy = false;
@@ -4696,11 +4525,21 @@ function openTrash(ctx, live) {
   };
 
   const handleClear = async () => {
-    if (closed || live.closed || busy || mode !== 'browser') return;
+    if (closed || live.closed || busy || !items.length) return;
+    if (!confirmingClear) {
+      confirmingClear = true;
+      clearBtn.textContent = ctx.text('trash.clear_confirm');
+      clearBtn.classList.add('is-confirming');
+      clearConfirmTimer = setTimeout(() => {
+        if (!closed && !live.closed) resetClearConfirm();
+      }, TRASH_CLEAR_CONFIRM_MS);
+      return;
+    }
+    resetClearConfirm();
     busy = true;
     syncHeader();
     try {
-      await clearBrowserTrash();
+      await browserTrashStore.clear();
       items = [];
       clearStatus();
     } catch (err) {
@@ -4720,6 +4559,7 @@ function openTrash(ctx, live) {
   const shut = () => {
     if (closed) return;
     closed = true;
+    resetClearConfirm();
     live.dialogs.delete(shut);
     document.removeEventListener('keydown', onKey, true);
     const at = modalStack.indexOf(entry);
@@ -4736,7 +4576,7 @@ function openTrash(ctx, live) {
 
   function focusables() {
     const list = [];
-    for (const el of [switchBtn, refreshBtn, clearBtn, ...card.querySelectorAll('button'), closeBtn]) {
+    for (const el of [refreshBtn, clearBtn, searchInput, ...card.querySelectorAll('button'), closeBtn]) {
       if (el && !list.includes(el) && !el.hidden && !/** @type {any} */ (el).disabled) {
         list.push(/** @type {HTMLElement} */ (el));
       }
@@ -4781,7 +4621,10 @@ function openTrash(ctx, live) {
     if (ok) shut();
   });
 
-  switchBtn.addEventListener('click', () => switchMode(mode === 'service' ? 'browser' : 'service'));
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value;
+    renderList();
+  });
   refreshBtn.addEventListener('click', () => loadList());
   clearBtn.addEventListener('click', handleClear);
   closeBtn.addEventListener('click', shut);

@@ -703,7 +703,7 @@
 
 .sc-trash-card {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   gap: calc(10px * var(--space, 1));
   box-sizing: border-box;
   width: min(560px, 100%);
@@ -764,6 +764,15 @@
   font-size: calc(12px * var(--text-scale, 1));
 }
 
+.sc-trash-search-wrap {
+  min-width: 0;
+}
+
+.sc-trash-search {
+  width: 100%;
+  box-sizing: border-box;
+}
+
 .sc-trash-status {
   min-width: 0;
 }
@@ -791,26 +800,13 @@
   flex-wrap: wrap;
 }
 
-a.sc-btn {
-  text-decoration: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .sc-btn-primary {
   border-color: color-mix(in srgb, var(--accent, #8ab4f8) 55%, transparent);
   color: var(--accent, #8ab4f8);
 }
 
-.sc-trash-cmd {
-  display: block;
-  padding: calc(6px * var(--space, 1)) calc(8px * var(--space, 1));
-  border-radius: var(--r-8, 8px);
-  background: color-mix(in srgb, var(--text, currentColor) 6%, transparent);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: calc(12px * var(--text-scale, 1));
-  overflow-wrap: anywhere;
+.sc-btn.sc-danger.is-confirming {
+  background: color-mix(in srgb, var(--danger, #dc2626) 14%, transparent);
 }
 
 .sc-trash-body {

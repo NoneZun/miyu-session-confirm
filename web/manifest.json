@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.5.4",
+  "version": "0.6.0",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -46,9 +46,9 @@
         "ja": "振り返りの保存先の知識ベース"
       },
       "description": {
-        "en": "The base used when deleting a project; sessions get a new base by default. Only writable bases are listed.",
-        "zh": "删除会话时默认新建一个库；删项目时用这里选的库。只列出能写的库。",
-        "ja": "会話の削除では既定で新しい知識ベースを作ります。プロジェクトの削除ではここで選んだものを使います。書き込みできる知識ベースだけを表示します。"
+        "en": "Defaults to AI auto-route (creating a new base only when none match); also used when deleting a project. Only writable bases are listed.",
+        "zh": "默认走 AI 自动归类（不匹配才新建），删项目时也沿用这里选的库。只列出能写的库。",
+        "ja": "既定では AI 自動分類（該当なしのみ新規作成）を使い、プロジェクト削除時にもこの設定を使います。書き込みできる知識ベースだけを表示します。"
       }
     },
     "model": {
@@ -65,54 +65,6 @@
         "en": "Follows the chat model by default; Lite, Standard, Flagship, or a provider/model.",
         "zh": "默认跟随对话模型；也可以选轻量、标准、旗舰档，或填「供应商/模型」。",
         "ja": "既定では会話のモデルに合わせます。軽量・標準・旗艦、または「プロバイダー/モデル」も使えます。"
-      }
-    },
-    "trash_mode": {
-      "type": "choice",
-      "choices": ["browser", "service"],
-      "default": "browser",
-      "applies": "live",
-      "name": {
-        "en": "Session trash mode",
-        "zh": "会话回收站模式",
-        "ja": "会話ゴミ箱モード"
-      },
-      "description": {
-        "en": "Choose Browser local trash (IndexedDB) or Trash service (standalone page only; cross-origin requests are blocked by WebUI CSP connect-src 'self').",
-        "zh": "选择「浏览器本地回收站（IndexedDB）」或「回收站服务（仅独立管理页；受 WebUI CSP connect-src 'self' 限制）」。",
-        "ja": "「ブラウザローカルゴミ箱（IndexedDB）」または「ゴミ箱サービス（独立管理ページ専用；WebUI の CSP connect-src 'self' により別ポート通信は制限）」を選択します。"
-      }
-    },
-    "trash_service_url": {
-      "type": "text",
-      "default": "http://127.0.0.1:18731",
-      "applies": "live",
-      "advanced": true,
-      "name": {
-        "en": "Trash service URL",
-        "zh": "回收站服务地址",
-        "ja": "ゴミ箱サービス URL"
-      },
-      "description": {
-        "en": "Base URL of the optional trash bridge service (used in service mode).",
-        "zh": "可选回收站桥接服务的地址（仅服务模式使用）。",
-        "ja": "オプションのゴミ箱ブリッジサービスの URL（サービスモードで使用）。"
-      }
-    },
-    "trash_service_token": {
-      "type": "text",
-      "default": "",
-      "applies": "live",
-      "advanced": true,
-      "name": {
-        "en": "Trash service token",
-        "zh": "回收站服务密钥（Token）",
-        "ja": "ゴミ箱サービストークン"
-      },
-      "description": {
-        "en": "Optional Bearer token for authenticating against a remote or token-protected trash service.",
-        "zh": "可选 Bearer Token，用于远程或启用鉴权的回收站服务。",
-        "ja": "リモートまたはトークン保護されたゴミ箱サービスに接続するための任意 Bearer トークン。"
       }
     },
     "trash_max_items": {
@@ -263,7 +215,7 @@
         "save_failed": "这个开关没存上，稍后再试。",
         "kb": {
           "name": "回顾默认写进哪个知识库",
-          "desc": "删除会话时默认新建一个库；删项目时用这里选的库（选了新建就用项目名新建）。只列出能写的库。",
+          "desc": "默认走 AI 自动归类（不匹配才新建），删项目时也沿用这里选的库。只列出能写的库。",
           "loading": "正在读取知识库…",
           "none": "还没有能写的知识库。先在知识库里建一个，再回来选。",
           "load_failed": "知识库清单没读出来，稍后再打开这一页试试。",
@@ -281,21 +233,9 @@
           "custom": "自定义…",
           "custom_hint": "供应商/模型，例如 deepseek/deepseek-chat"
         },
-        "trash_mode": {
-          "name": "会话回收站模式",
-          "desc": "选择「浏览器本地回收站（IndexedDB）」或「回收站服务（仅独立管理页；受 WebUI CSP 限制）」。",
-          "browser": "浏览器本地回收站（IndexedDB）",
-          "service": "回收站服务（仅独立管理页）"
-        },
-        "trash_service_url": {
-          "name": "回收站服务地址",
-          "desc": "可选回收站桥接服务的地址（仅服务模式使用）。",
-          "hint": "http://127.0.0.1:18731"
-        },
-        "trash_service_token": {
-          "name": "回收站服务密钥（Token）",
-          "desc": "可选 Bearer Token，用于远程或启用鉴权的回收站服务。",
-          "hint": "留空表示不带 Token"
+        "archive_timeout_ms": {
+          "name": "回顾超时时间（毫秒）",
+          "desc": "等待核心 session.recap 与自动归类请求的最长时间（10000–600000 毫秒，默认 120000）。大会话可适当调高。"
         },
         "trash_max_items": {
           "name": "浏览器回收站最多保留条数",
@@ -312,31 +252,25 @@
         "card_title": "回收站",
         "open_button": "打开回收站",
         "mode": {
-          "browser": "浏览器回收站",
-          "service": "回收站服务（仅独立管理页）"
+          "browser": "浏览器回收站"
         },
-        "switch_mode": "切换模式",
-        "switch_to_browser": "切回浏览器回收站",
+        "search_placeholder": "搜索已删会话标题…",
+        "search_empty": "没有匹配的已删会话",
         "clear": "清空",
+        "clear_confirm": "确认清空？",
         "refresh": "刷新",
         "loading": "正在读取回收站…",
         "empty": "回收站是空的",
         "restore": "恢复",
         "restoring": "恢复中…",
+        "open_session": "立即打开",
         "purge": "彻底删除",
         "purging": "删除中…",
         "meta_turns": "{turns} 轮",
         "restore_ok_browser": "已恢复「{title}」，可在会话列表中查看。",
-        "restore_ok_service": "已恢复「{title}」，请刷新会话列表或页面查看。",
         "restore_failed": "恢复失败：{why}",
         "purge_failed": "彻底删除失败：{why}",
         "clear_failed": "清空失败：{why}",
-        "service_unreachable": "无法连接到回收站服务（{url}）。请先启动桥接服务：",
-        "service_csp_blocked": "Miyu 网页端安全策略（CSP connect-src 'self'）拦截了跨端口请求（{url}），网页内无法探测桥接服务是否已在运行。请直接点击下方按钮打开独立管理页；若页面打不开，再运行以下命令启动：",
-        "open_bridge_page": "打开独立管理页",
-        "service_stop_hint": "如需关闭桥接服务，在对应终端按 Ctrl+C 即可。",
-        "service_unauthorized": "回收站服务鉴权失败（HTTP 401）。请检查设置中的 Token 是否与服务端一致。",
-        "service_error": "回收站服务返回错误（{why}）。",
         "browser_unsupported": "当前浏览器环境不支持 IndexedDB。",
         "unknown_error": "未知错误"
       },
@@ -453,7 +387,7 @@
         "save_failed": "Couldn't save this switch. Try again later.",
         "kb": {
           "name": "Default knowledge base for recaps",
-          "desc": "Sessions create a new base by default; project deletion uses the base picked here (or a new one named after the project). Only writable bases are listed.",
+          "desc": "Defaults to AI auto-route (creating a new base only when none match); also used when deleting a project. Only writable bases are listed.",
           "loading": "Reading knowledge bases…",
           "none": "There is no writable knowledge base yet. Create one in the knowledge bases, then come back to pick it.",
           "load_failed": "Couldn't read the knowledge bases. Reopen this page later.",
@@ -471,21 +405,9 @@
           "custom": "Custom…",
           "custom_hint": "provider/model, e.g. deepseek/deepseek-chat"
         },
-        "trash_mode": {
-          "name": "Session trash mode",
-          "desc": "Choose Browser local trash (IndexedDB) or Trash service (standalone page only; blocked by WebUI CSP).",
-          "browser": "Browser local trash (IndexedDB)",
-          "service": "Trash service (standalone page only)"
-        },
-        "trash_service_url": {
-          "name": "Trash service URL",
-          "desc": "Base URL of the optional trash bridge service (used in service mode).",
-          "hint": "http://127.0.0.1:18731"
-        },
-        "trash_service_token": {
-          "name": "Trash service token",
-          "desc": "Optional Bearer token for authenticating against a remote or token-protected trash service.",
-          "hint": "Leave empty if no token is required"
+        "archive_timeout_ms": {
+          "name": "Recap timeout (ms)",
+          "desc": "Maximum wait time for session.recap and auto-classification requests (10000–600000 ms, default 120000). Increase for large sessions."
         },
         "trash_max_items": {
           "name": "Max items in browser trash",
@@ -502,31 +424,25 @@
         "card_title": "Trash",
         "open_button": "Open Trash",
         "mode": {
-          "browser": "Browser trash",
-          "service": "Trash service (standalone only)"
+          "browser": "Browser trash"
         },
-        "switch_mode": "Switch mode",
-        "switch_to_browser": "Switch to browser trash",
+        "search_placeholder": "Search deleted sessions…",
+        "search_empty": "No matching sessions",
         "clear": "Clear all",
+        "clear_confirm": "Confirm clear?",
         "refresh": "Refresh",
         "loading": "Loading trash…",
         "empty": "Trash is empty",
         "restore": "Restore",
         "restoring": "Restoring…",
+        "open_session": "Open now",
         "purge": "Delete permanently",
         "purging": "Deleting…",
         "meta_turns": "{turns} turns",
         "restore_ok_browser": "Restored “{title}”. You can view it in the session list.",
-        "restore_ok_service": "Restored “{title}”. Refresh the session list or page to view it.",
         "restore_failed": "Restore failed: {why}",
         "purge_failed": "Permanent delete failed: {why}",
         "clear_failed": "Clear failed: {why}",
-        "service_unreachable": "Could not reach trash service ({url}). Start the bridge service first:",
-        "service_csp_blocked": "Miyu WebUI CSP (connect-src 'self') blocks cross-origin requests to {url}, so this page cannot detect whether the bridge service is running. Open the standalone page below; if it fails to load, start the bridge with:",
-        "open_bridge_page": "Open standalone page",
-        "service_stop_hint": "To stop the bridge service, press Ctrl+C in its terminal.",
-        "service_unauthorized": "Trash service authentication failed (HTTP 401). Check that the token in settings matches the server.",
-        "service_error": "Trash service error ({why}).",
         "browser_unsupported": "IndexedDB is not available in this browser environment.",
         "unknown_error": "unknown error"
       },
@@ -643,7 +559,7 @@
         "save_failed": "この切り替えを保存できませんでした。しばらくしてからもう一度お試しください。",
         "kb": {
           "name": "振り返りの保存先の知識ベース",
-          "desc": "会話の削除では既定で新しい知識ベースを作ります。プロジェクトの削除ではここで選んだもの（「新しい知識ベース…」ならプロジェクト名で新規作成）を使います。書き込みできる知識ベースだけを表示します。",
+          "desc": "既定では AI 自動分類（該当なしのみ新規作成）を使い、プロジェクト削除時にもこの設定を使います。書き込みできる知識ベースだけを表示します。",
           "loading": "知識ベースを読み込んでいます…",
           "none": "書き込める知識ベースがまだありません。知識ベースで一つ作ってから、ここに戻って選んでください。",
           "load_failed": "知識ベースの一覧を読み込めませんでした。しばらくしてからこのページを開き直してください。",
@@ -661,21 +577,9 @@
           "custom": "カスタム…",
           "custom_hint": "プロバイダー/モデル（例：deepseek/deepseek-chat）"
         },
-        "trash_mode": {
-          "name": "会話ゴミ箱モード",
-          "desc": "「ブラウザローカルゴミ箱（IndexedDB）」または「ゴミ箱サービス（独立管理ページ専用；WebUI の CSP により制限）」を選択します。",
-          "browser": "ブラウザローカルゴミ箱（IndexedDB）",
-          "service": "ゴミ箱サービス（独立管理ページ専用）"
-        },
-        "trash_service_url": {
-          "name": "ゴミ箱サービス URL",
-          "desc": "オプションのゴミ箱ブリッジサービスの URL（サービスモードで使用）。",
-          "hint": "http://127.0.0.1:18731"
-        },
-        "trash_service_token": {
-          "name": "ゴミ箱サービストークン",
-          "desc": "リモートまたはトークン保護されたゴミ箱サービスに接続するための任意 Bearer トークン。",
-          "hint": "トークン不要の場合は空欄"
+        "archive_timeout_ms": {
+          "name": "振り返りタイムアウト（ミリ秒）",
+          "desc": "session.recap と自動分類リクエストの最大待機時間（10000〜600000 ミリ秒、既定 120000）。長い会話では大きめに設定してください。"
         },
         "trash_max_items": {
           "name": "ブラウザゴミ箱の最大保持件数",
@@ -692,31 +596,25 @@
         "card_title": "ゴミ箱",
         "open_button": "ゴミ箱を開く",
         "mode": {
-          "browser": "ブラウザゴミ箱",
-          "service": "ゴミ箱サービス（独立管理ページ専用）"
+          "browser": "ブラウザゴミ箱"
         },
-        "switch_mode": "モード切替",
-        "switch_to_browser": "ブラウザゴミ箱に戻す",
+        "search_placeholder": "削除済みの会話を検索…",
+        "search_empty": "一致する会話がありません",
         "clear": "空にする",
+        "clear_confirm": "本当に空にする？",
         "refresh": "更新",
         "loading": "ゴミ箱を読み込んでいます…",
         "empty": "ゴミ箱は空です",
         "restore": "復元",
         "restoring": "復元中…",
+        "open_session": "今すぐ開く",
         "purge": "完全に削除",
         "purging": "削除中…",
         "meta_turns": "{turns} ターン",
         "restore_ok_browser": "「{title}」を復元しました。会話一覧で確認できます。",
-        "restore_ok_service": "「{title}」を復元しました。会話一覧またはページを更新して確認してください。",
         "restore_failed": "復元に失敗しました：{why}",
         "purge_failed": "完全削除に失敗しました：{why}",
         "clear_failed": "空にできませんでした：{why}",
-        "service_unreachable": "ゴミ箱サービス（{url}）に接続できません。先にブリッジサービスを起動してください：",
-        "service_csp_blocked": "Miyu WebUI のセキュリティポリシー（CSP connect-src 'self'）により別ポート（{url}）への通信が制限されているため、この画面からは起動状態を確認できません。下のボタンで独立管理ページを開き、開けない場合のみ以下のコマンドで起動してください：",
-        "open_bridge_page": "独立管理ページを開く",
-        "service_stop_hint": "ブリッジサービスを終了するには、起動中のターミナルで Ctrl+C を押してください。",
-        "service_unauthorized": "ゴミ箱サービスの認証に失敗しました（HTTP 401）。設定のトークンがサーバーと一致しているか確認してください。",
-        "service_error": "ゴミ箱サービスでエラーが発生しました（{why}）。",
         "browser_unsupported": "このブラウザ環境では IndexedDB が利用できません。",
         "unknown_error": "不明なエラー"
       },

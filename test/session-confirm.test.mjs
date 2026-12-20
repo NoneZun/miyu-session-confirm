@@ -441,7 +441,7 @@ registerHooks({
     if (url === WHITEBOX_URL) {
       return {
         format: 'module',
-        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, archive, backupBeforeDelete, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
+        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, archive, backupBeforeDelete, saveBrowserTrashItem, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
         shortCircuit: true,
       };
     }
@@ -1323,7 +1323,7 @@ function setupMockIndexedDb() {
   return stores;
 }
 
-describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 模式）', () => {
+describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与清空确认）', () => {
   beforeEach(() => {
     setupDom('https://miyu.example/');
     mod.modalStack.length = 0;
@@ -1334,19 +1334,20 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
     delete globalThis.localStorage;
   });
 
-  it('manifest.json 包含 4 个回收站设置项且默认值与范围符合规范', () => {
-    assert.equal(manifest.settings.trash_mode.type, 'choice');
-    assert.deepEqual(manifest.settings.trash_mode.choices, ['browser', 'service']);
-    assert.equal(manifest.settings.trash_mode.default, 'browser');
-    assert.equal(manifest.settings.trash_service_url.type, 'text');
-    assert.equal(manifest.settings.trash_service_url.default, 'http://127.0.0.1:18731');
-    assert.equal(manifest.settings.trash_service_token.type, 'text');
-    assert.equal(manifest.settings.trash_service_token.default, '');
+  it('manifest.json 已移除 service 模式设置，并保留合规的回收站与超时设置项', () => {
+    assert.equal(manifest.version, '0.6.0');
+    assert.equal(manifest.settings.trash_mode, undefined);
+    assert.equal(manifest.settings.trash_service_url, undefined);
+    assert.equal(manifest.settings.trash_service_token, undefined);
     assert.equal(manifest.settings.trash_max_items.type, 'number');
     assert.equal(manifest.settings.trash_max_items.integer, true);
     assert.equal(manifest.settings.trash_max_items.default, 20);
     assert.equal(manifest.settings.trash_max_items.min, 1);
     assert.equal(manifest.settings.trash_max_items.max, 200);
+    assert.equal(manifest.settings.trash_card_pin.type, 'boolean');
+    assert.equal(manifest.settings.trash_card_pin.default, false);
+    assert.equal(manifest.settings.archive_timeout_ms.type, 'number');
+    assert.equal(manifest.settings.archive_timeout_ms.default, 120000);
   });
 
   it('sidebar.actions 挂载回收站 SVG 按钮并在卸载时完整清理', async () => {
@@ -1385,7 +1386,7 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
     assert.equal(document.body.querySelector('[data-sc-trash-btn="1"]'), null, '卸载后按钮应从 DOM 移除');
   });
 
-  it('browser 模式：删前静默导出备份到 IndexedDB、按 trash_max_items 淘汰旧条目，并支持分块 session.import 恢复', async () => {
+  it('删前静默导出备份到 IndexedDB、按 trash_max_items 淘汰旧条目，并支持分块 session.import 恢复', async () => {
     setupMockIndexedDb();
     globalThis.sessionStorage = {
       getItem: (k) => (k === 'miyu.web.session' ? JSON.stringify({ token: 'tok-web-1' }) : null),
@@ -1414,7 +1415,7 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
 
     try {
       const ctx = makeCtx({
-        config: { ask: false, trash_mode: 'browser', trash_max_items: 2 },
+        config: { ask: false, trash_max_items: 2 },
       });
       realMod.apply(ctx);
       await flush(20);
@@ -1445,12 +1446,13 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
               return { ok: true };
             }
             if (op === 'blob.close') return { blob: 'blob-zip-1' };
-            if (op === 'session.import') return { ok: true, session: 's3-restored' };
+            if (op === 'session.import') return { main: 's3-restored', sessions: ['s3-restored'], present: [] };
             return {};
           },
         },
       });
-      await mod.restoreBrowserTrashItem(restoreCtx, items[0].id);
+      const restored = await mod.restoreBrowserTrashItem(restoreCtx, items[0].id);
+      assert.equal(restored.restoredSessionId, 's3-restored');
       const openCall = restoreCtx._coreCalls.find((c) => c.op === 'blob.open');
       assert.ok(typeof openCall?.payload?.name === 'string' && openCall.payload.name.endsWith('.zip'));
       assert.equal(openCall?.payload?.size, zipBytes.length);
@@ -1470,12 +1472,12 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
     }
   });
 
-  it('browser 模式：无 token 或 /export 不支持时优雅跳过备份不阻断原删除', async () => {
+  it('无 token 或 /export 不支持时优雅跳过备份不阻断原删除', async () => {
     setupMockIndexedDb();
     const origFetch = globalThis.fetch;
     globalThis.fetch = async () => ({ ok: false, status: 404 });
     try {
-      const ctx = makeCtx({ config: { ask: false, trash_mode: 'browser' } });
+      const ctx = makeCtx({ config: { ask: false } });
       realMod.apply(ctx);
       await flush(20);
 
@@ -1490,104 +1492,106 @@ describe('f. 会话回收站（settings、sidebar.actions、browser 与 service 
     }
   });
 
-  it('service 模式：支持列表、恢复、彻底删除，以及 401/断连提示与一键切回 browser 模式', async () => {
-    const origFetch = globalThis.fetch;
-    let scenario = 'ok';
-    let serviceItems = [
-      { id: 'srv-1', title: '系统回收会话 1', deletedAt: 1700000000000, size: 2048, turns: 6 },
-      { id: 'srv-2', title: '系统回收会话 2', deletedAt: 1699999000000, size: 1024, turns: 2 },
-    ];
-    const fetchCalls = [];
-    globalThis.fetch = async (url, init = {}) => {
-      fetchCalls.push({ url: String(url), method: init.method ?? 'GET', headers: init.headers ?? {} });
-      if (scenario === 'disconnect') throw new TypeError('Failed to fetch');
-      if (scenario === 'unauth') return { ok: false, status: 401, text: async () => '' };
-      if (String(url).endsWith('/trash') && (init.method ?? 'GET') === 'GET') {
-        return { ok: true, status: 200, text: async () => JSON.stringify({ items: serviceItems }) };
-      }
-      if (String(url).endsWith('/trash/srv-1/restore') && init.method === 'POST') {
-        serviceItems = serviceItems.filter((x) => x.id !== 'srv-1');
-        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
-      }
-      if (String(url).endsWith('/trash/srv-2') && init.method === 'DELETE') {
-        serviceItems = serviceItems.filter((x) => x.id !== 'srv-2');
-        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
-      }
-      return { ok: false, status: 404, text: async () => '' };
-    };
+  it('回收站弹窗支持标题搜索、恢复后快捷打开、单条彻底删除与清空二次确认', async () => {
+    setupMockIndexedDb();
+    const zipBuf = new Uint8Array([80, 75, 3, 4]).buffer;
+    await mod.saveBrowserTrashItem(
+      { id: 'item-1', sessionId: 's-alpha', title: 'Alpha 设计讨论', deletedAt: 1700000002000, size: 2048, turns: 5, zip: zipBuf },
+      20,
+    );
+    await mod.saveBrowserTrashItem(
+      { id: 'item-2', sessionId: 's-beta', title: 'Beta 排障记录', deletedAt: 1700000001000, size: 1024, turns: 3, zip: zipBuf },
+      20,
+    );
+    await mod.saveBrowserTrashItem(
+      { id: 'item-3', sessionId: 's-gamma', title: 'Gamma 临时笔记', deletedAt: 1700000000000, size: 512, turns: 1, zip: zipBuf },
+      20,
+    );
 
-    try {
-      const savedConfigs = [];
-      const ctx = makeCtx({
-        config: {
-          trash_mode: 'service',
-          trash_service_url: 'http://127.0.0.1:18731',
-          trash_service_token: 'secret-tok',
+    const openedSessions = [];
+    const ctx = makeCtx({
+      sessions: {
+        open(id) {
+          openedSessions.push(id);
         },
-        packages: {
-          set: async (_id, patch) => {
-            savedConfigs.push(patch);
-          },
+      },
+      core: {
+        request: async (op) => {
+          if (op === 'blob.open') return { upload: 'up-open' };
+          if (op === 'blob.write') return { ok: true };
+          if (op === 'blob.close') return { blob: 'blob-open' };
+          if (op === 'session.import') return { main: 's-alpha', sessions: ['s-alpha'], present: [] };
+          return {};
         },
-      });
-      const live = makeLive();
-      mod.openTrash(ctx, live);
-      await flush(20);
+      },
+    });
+    const live = makeLive();
+    mod.openTrash(ctx, live);
+    await flush(20);
 
-      assert.equal(fetchCalls[0].headers.Authorization, 'Bearer secret-tok', '服务模式应附带 Bearer Token');
-      const listItems = document.body.querySelectorAll('.sc-trash-item');
-      assert.equal(listItems.length, 2);
-      assert.equal(listItems[0].querySelector('.sc-trash-item-title').textContent, '系统回收会话 1');
+    assert.equal(document.body.querySelector('.sc-trash-badge').textContent, '浏览器回收站');
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 3);
 
-      // 测试输入法 isComposing 时按 Esc 不误关，普通 Esc 才关闭
-      document.dispatchEvent({ type: 'keydown', key: 'Escape', isComposing: true });
-      assert.ok(document.body.querySelector('.sc-trash'), 'isComposing 时 Esc 不应关闭回收站弹窗');
+    // 输入法 isComposing 时按 Esc 不误关
+    document.dispatchEvent({ type: 'keydown', key: 'Escape', isComposing: true });
+    assert.ok(document.body.querySelector('.sc-trash'), 'isComposing 时 Esc 不应关闭回收站弹窗');
 
-      // 点击恢复
-      const restoreBtn = listItems[0].querySelectorAll('button')[0];
-      restoreBtn.click();
-      await flush(20);
-      assert.ok(fetchCalls.some((c) => c.url.endsWith('/trash/srv-1/restore') && c.method === 'POST'));
-      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('请刷新会话列表或页面查看'));
+    // 搜索过滤与无匹配提示
+    const searchInput = document.body.querySelector('.sc-trash-search');
+    searchInput.value = 'beta';
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 1);
+    assert.equal(document.body.querySelector('.sc-trash-item-title').textContent, 'Beta 排障记录');
 
-      // 点击彻底删除第二条
-      const remainingItems = document.body.querySelectorAll('.sc-trash-item');
-      assert.equal(remainingItems.length, 1);
-      const purgeBtn = remainingItems[0].querySelectorAll('button')[1];
-      purgeBtn.click();
-      await flush(20);
-      assert.ok(fetchCalls.some((c) => c.url.endsWith('/trash/srv-2') && c.method === 'DELETE'));
-      assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 0);
+    searchInput.value = '不存在的标题';
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 0);
+    assert.equal(document.body.querySelector('.sc-trash-empty').textContent, '没有匹配的已删会话');
 
-      // 401 鉴权失败与一键切回浏览器模式
-      scenario = 'unauth';
-      const refreshBtn = document.body.querySelector('.sc-trash-head-actions').querySelectorAll('button')[1];
-      refreshBtn.click();
-      await flush(20);
-      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('HTTP 401'));
-      const switchBackBtn = document.body.querySelector('.sc-trash-alert').querySelector('button');
-      assert.ok(switchBackBtn, '401 时应提供一键切回浏览器回收站按钮');
+    // 清空搜索词，恢复第一条并点击「立即打开」
+    searchInput.value = '';
+    searchInput.dispatchEvent({ type: 'input' });
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 3);
 
-      // 断连提示包含完整启动命令指引
-      scenario = 'disconnect';
-      refreshBtn.click();
-      await flush(20);
-      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('.sc-note').textContent.includes('无法连接到回收站服务'));
-      assert.equal(document.body.querySelector('.sc-trash-cmd').textContent, 'node ~/.miyu/opt/session-confirm/bridge/trash-bridge.mjs');
-      assert.ok(document.body.querySelector('.sc-trash-stop-hint').textContent.includes('Ctrl+C'));
-      assert.equal(document.body.querySelector('.sc-trash-empty'), null, '服务模式出错时不应显示回收站为空');
+    const firstRestoreBtn = document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[0];
+    firstRestoreBtn.click();
+    await flush(20);
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 2);
+    const openNowBtn = document.body.querySelector('.sc-trash-alert-actions')?.querySelector('button');
+    assert.ok(openNowBtn, '恢复成功后且宿主支持 sessions.open 时应显示「立即打开」按钮');
+    assert.equal(openNowBtn.textContent, '立即打开');
 
-      // 点击一键切回浏览器模式
-      setupMockIndexedDb();
-      document.body.querySelector('.sc-trash-alert').querySelector('button').click();
-      await flush(20);
-      assert.ok(savedConfigs.some((p) => p?.config?.trash_mode === 'browser'));
-      assert.equal(document.body.querySelector('.sc-trash-badge').textContent, '浏览器回收站');
+    // 点「立即打开」应切到恢复的会话并关闭弹窗
+    openNowBtn.click();
+    assert.deepEqual(openedSessions, ['s-alpha']);
+    assert.equal(document.body.querySelector('.sc-trash'), null);
 
-      document.dispatchEvent({ type: 'keydown', key: 'Escape' });
-      assert.equal(document.body.querySelector('.sc-trash'), null);
-    } finally {
-      globalThis.fetch = origFetch;
-    }
+    // 重新打开弹窗：测试单条彻底删除与清空二次确认
+    mod.openTrash(ctx, live);
+    await flush(20);
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 2);
+
+    // 彻底删除第一条（Beta）
+    const purgeBtn = document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[1];
+    purgeBtn.click();
+    await flush(20);
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 1);
+
+    // 点一次「清空」只进入二次确认态，不立即清空
+    const clearBtn = document.body.querySelector('.sc-trash-head-actions').querySelectorAll('button')[1];
+    assert.equal(clearBtn.textContent, '清空');
+    clearBtn.click();
+    await flush(10);
+    assert.equal(clearBtn.textContent, '确认清空？');
+    assert.equal((await mod.listBrowserTrash()).length, 1, '首次点击清空不应直接删除数据');
+
+    // 再次点击「确认清空？」才真正清空
+    clearBtn.click();
+    await flush(20);
+    assert.equal((await mod.listBrowserTrash()).length, 0);
+    assert.equal(document.body.querySelector('.sc-trash-empty').textContent, '回收站是空的');
+
+    document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    assert.equal(document.body.querySelector('.sc-trash'), null);
   });
 });
