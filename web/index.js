@@ -185,6 +185,8 @@ export function apply(ctx) {
     closed: false,
     strip: /** @type {any} */ (null),
     sideCard: /** @type {any} */ (null),
+    trashMode: /** @type {'native'|'browser'|null} */ (null),
+    trashProbe: /** @type {Promise<'native'|'browser'>|null} */ (null),
     task: /** @type {any} */ (null),
     queue: /** @type {any[]} */ ([]),
     pendingIds: /** @type {Set<string>} */ (new Set()),
@@ -241,6 +243,7 @@ export function apply(ctx) {
   } catch (err) {
     warn(ctx, ctx.text('warn.trash_mount_failed', { why: why(err) }));
   }
+  probeNativeTrash(ctx, live).catch(() => {});
   wrapEntries(ctx, live).catch((err) => warn(ctx, ctx.text('warn.entries_failed', { why: why(err) })));
 }
 
@@ -3770,7 +3773,7 @@ function syncSideCardIdle(ctx, live) {
     row.className = 'sc-side-idle';
     const label = document.createElement('span');
     label.className = 'sc-side-idle-label';
-    label.textContent = ctx.text('trash.mode.browser');
+    label.textContent = ctx.text(live.trashMode === 'native' ? 'trash.mode.native' : 'trash.mode.browser');
     const openBtn = document.createElement('button');
     openBtn.type = 'button';
     openBtn.className = 'sc-btn sc-side-open-btn';
@@ -4069,6 +4072,7 @@ function turnsOf(ctx, id) {
 async function backupBeforeDelete(ctx, live, ids) {
   if (live?.closed) return;
   if (!Array.isArray(ids) || !ids.length) return;
+  if ((await probeNativeTrash(ctx, live)) === 'native') return;
   if (!hasIndexedDb() || typeof fetch !== 'function') return;
   const token = readWebAuthToken();
   if (!token) return;
@@ -4172,7 +4176,98 @@ async function restoreBrowserTrashItem(ctx, id) {
   return { ...item, restoredSessionId };
 }
 
-/** 回收站存储适配层（当前固定为浏览器 IndexedDB，后续核心提供原生回收站 RPC 时可直接替换此层）。 */
+/** 将核心 `trash.list` 返回的单条记录规范化为与浏览器回收站一致的条目结构。 @param {any} ctx @param {any} row */
+function normalizeNativeTrashItem(ctx, row) {
+  const id = String(row?.session ?? '').trim();
+  const parsedTime = Date.parse(String(row?.deleted_at ?? ''));
+  return {
+    id,
+    sessionId: id,
+    title: String(row?.title || row?.preview || '').trim() || ctx.text('ask.unknown'),
+    deletedAt: Number.isFinite(parsedTime) ? parsedTime : 0,
+    size: Number(row?.bytes) || 0,
+    turns: 0,
+    parent: row?.parent ? String(row.parent) : '',
+  };
+}
+
+/** 原生回收站存储适配层（直连核心 `trash.list` / `session.restore` / `trash.purge` / `trash.clear`）。 */
+const nativeTrashStore = {
+  /** @param {any} ctx */
+  async list(ctx) {
+    const res = await callCore(ctx, 'trash.list', {}, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+    if (!res || !Array.isArray(res.sessions)) throw new Error('native_trash_unsupported');
+    return res.sessions.map((/** @type {any} */ row) => normalizeNativeTrashItem(ctx, row)).filter((/** @type {any} */ x) => x.id);
+  },
+  /** @param {any} ctx @param {string} id */
+  async restore(ctx, id) {
+    const res = await callCore(ctx, 'session.restore', { session: id }, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+    const restoredIds = Array.isArray(res?.restored) && res.restored.length ? res.restored.map(String) : [id];
+    return {
+      restoredSessionId: String(res?.session || restoredIds[0] || id).trim(),
+      restoredIds,
+    };
+  },
+  /** @param {any} ctx @param {string} id */
+  async remove(ctx, id) {
+    const res = await callCore(ctx, 'trash.purge', { session: id }, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+    const removedIds = Array.isArray(res?.sessions) && res.sessions.length ? res.sessions.map(String) : [id];
+    return { removed: Number(res?.removed) || removedIds.length, removedIds };
+  },
+  /** @param {any} ctx */
+  async clear(ctx) {
+    const res = await callCore(ctx, 'trash.clear', {}, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+    return {
+      removed: Number(res?.removed) || 0,
+      failed: Array.isArray(res?.failed) ? res.failed : [],
+    };
+  },
+};
+
+/**
+ * 探测当前连接的核心是否支持原生会话回收站 RPC（`trash.list`）。
+ * 支持时缓存为 `'native'`（跳过删前 `/export` ZIP 备份），不支持或返回非预期结构时自动回退 `'browser'`。
+ * @param {any} ctx @param {any} live @param {boolean} [force]
+ * @returns {Promise<'native'|'browser'>}
+ */
+async function probeNativeTrash(ctx, live, force = false) {
+  if (!force && live?.trashMode) return live.trashMode;
+  if (!force && live?.trashProbe) return live.trashProbe;
+  if (typeof ctx?.core?.request !== 'function') {
+    if (live) live.trashMode = 'browser';
+    return 'browser';
+  }
+  const task = (async () => {
+    try {
+      const res = await callCore(ctx, 'trash.list', {}, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+      if (res && Array.isArray(res.sessions)) {
+        if (live) {
+          live.trashMode = 'native';
+          live._probedNativeItems = res.sessions
+            .map((/** @type {any} */ row) => normalizeNativeTrashItem(ctx, row))
+            .filter((/** @type {any} */ x) => x.id);
+        }
+        if (!live?.closed) syncSideCardIdle(ctx, live);
+        return /** @type {'native'} */ ('native');
+      }
+    } catch {
+      // 核心返回 unknown_method 或其他不支持错误时静默回退浏览器 IndexedDB 模式
+    }
+    if (live) {
+      live.trashMode = 'browser';
+      live._probedNativeItems = null;
+    }
+    return /** @type {'browser'} */ ('browser');
+  })();
+  if (live) live.trashProbe = task;
+  try {
+    return await task;
+  } finally {
+    if (live && live.trashProbe === task) live.trashProbe = null;
+  }
+}
+
+/** 浏览器回收站存储适配层（IndexedDB 回退方案，供未开启原生回收站的核心使用）。 */
 const browserTrashStore = {
   isAvailable: hasIndexedDb,
   list: listBrowserTrash,
@@ -4253,6 +4348,7 @@ function openTrash(ctx, live) {
 
   /** @type {any[]} */
   let items = [];
+  let activeMode = /** @type {'native'|'browser'} */ (live?.trashMode === 'native' ? 'native' : 'browser');
   let searchQuery = '';
   let loading = false;
   let busy = false;
@@ -4282,7 +4378,7 @@ function openTrash(ctx, live) {
   titleEl.textContent = ctx.text('trash.title');
   const badgeEl = document.createElement('span');
   badgeEl.className = 'sc-trash-badge';
-  badgeEl.textContent = ctx.text('trash.mode.browser');
+  badgeEl.textContent = ctx.text(activeMode === 'native' ? 'trash.mode.native' : 'trash.mode.browser');
   titleWrap.append(titleEl, badgeEl);
 
   const headActions = document.createElement('div');
@@ -4373,7 +4469,7 @@ function openTrash(ctx, live) {
   };
 
   const syncHeader = () => {
-    badgeEl.textContent = ctx.text('trash.mode.browser');
+    badgeEl.textContent = ctx.text(activeMode === 'native' ? 'trash.mode.native' : 'trash.mode.browser');
     clearBtn.disabled = loading || busy || !items.length;
     refreshBtn.disabled = loading || busy;
     searchInput.disabled = loading || busy;
@@ -4452,14 +4548,23 @@ function openTrash(ctx, live) {
     body.append(ul);
   };
 
-  const loadList = async (keepStatus = false) => {
+  const loadList = async (keepStatus = false, reprobe = false) => {
     if (closed || live.closed) return;
     resetClearConfirm();
     loading = true;
     if (!keepStatus) clearStatus();
     renderList();
     try {
-      if (!browserTrashStore.isAvailable()) {
+      const probedFresh = reprobe || !live?.trashMode;
+      activeMode = await probeNativeTrash(ctx, live, probedFresh);
+      if (activeMode === 'native') {
+        if (probedFresh && Array.isArray(live?._probedNativeItems)) {
+          items = live._probedNativeItems;
+          live._probedNativeItems = null;
+        } else {
+          items = await nativeTrashStore.list(ctx);
+        }
+      } else if (!browserTrashStore.isAvailable()) {
         items = [];
         showStatus(ctx.text('trash.browser_unsupported'), true);
       } else {
@@ -4487,11 +4592,20 @@ function openTrash(ctx, live) {
     syncHeader();
     try {
       const title = item.title || ctx.text('ask.unknown');
-      const restored = await browserTrashStore.restore(ctx, item.id);
-      items = items.filter((x) => x.id !== item.id);
-      showStatus(ctx.text('trash.restore_ok_browser', { title }), false, {
-        openSessionId: restored?.restoredSessionId || item.sessionId || '',
-      });
+      if (activeMode === 'native') {
+        const restored = await nativeTrashStore.restore(ctx, item.id);
+        const gone = new Set(restored.restoredIds || [item.id]);
+        items = items.filter((x) => !gone.has(x.id));
+        showStatus(ctx.text('trash.restore_ok_native', { title }), false, {
+          openSessionId: restored.restoredSessionId || item.sessionId || '',
+        });
+      } else {
+        const restored = await browserTrashStore.restore(ctx, item.id);
+        items = items.filter((x) => x.id !== item.id);
+        showStatus(ctx.text('trash.restore_ok_browser', { title }), false, {
+          openSessionId: restored?.restoredSessionId || item.sessionId || '',
+        });
+      }
     } catch (err) {
       if (!closed && !live.closed) {
         showStatus(ctx.text('trash.restore_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
@@ -4512,8 +4626,14 @@ function openTrash(ctx, live) {
     purgeBtn.textContent = ctx.text('trash.purging');
     syncHeader();
     try {
-      await browserTrashStore.remove(item.id);
-      items = items.filter((x) => x.id !== item.id);
+      if (activeMode === 'native') {
+        const purged = await nativeTrashStore.remove(ctx, item.id);
+        const gone = new Set(purged.removedIds || [item.id]);
+        items = items.filter((x) => !gone.has(x.id));
+      } else {
+        await browserTrashStore.remove(item.id);
+        items = items.filter((x) => x.id !== item.id);
+      }
     } catch (err) {
       if (!closed && !live.closed) {
         showStatus(ctx.text('trash.purge_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
@@ -4539,9 +4659,21 @@ function openTrash(ctx, live) {
     busy = true;
     syncHeader();
     try {
-      await browserTrashStore.clear();
-      items = [];
-      clearStatus();
+      if (activeMode === 'native') {
+        const res = await nativeTrashStore.clear(ctx);
+        if (res.failed.length > 0) {
+          items = await nativeTrashStore.list(ctx);
+          const reason = res.failed.map((/** @type {any} */ f) => `${f.session}: ${f.error}`).join('; ');
+          showStatus(ctx.text('trash.clear_failed', { why: reason || ctx.text('trash.unknown_error') }), true);
+        } else {
+          items = [];
+          clearStatus();
+        }
+      } else {
+        await browserTrashStore.clear();
+        items = [];
+        clearStatus();
+      }
     } catch (err) {
       if (!closed && !live.closed) {
         showStatus(ctx.text('trash.clear_failed', { why: why(err) || ctx.text('trash.unknown_error') }), true);
@@ -4625,7 +4757,7 @@ function openTrash(ctx, live) {
     searchQuery = searchInput.value;
     renderList();
   });
-  refreshBtn.addEventListener('click', () => loadList());
+  refreshBtn.addEventListener('click', () => loadList(false, true));
   clearBtn.addEventListener('click', handleClear);
   closeBtn.addEventListener('click', shut);
 

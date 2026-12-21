@@ -441,7 +441,7 @@ registerHooks({
     if (url === WHITEBOX_URL) {
       return {
         format: 'module',
-        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, archive, backupBeforeDelete, saveBrowserTrashItem, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
+        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, archive, backupBeforeDelete, probeNativeTrash, nativeTrashStore, saveBrowserTrashItem, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
         shortCircuit: true,
       };
     }
@@ -1335,7 +1335,7 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
   });
 
   it('manifest.json 已移除 service 模式设置，并保留合规的回收站与超时设置项', () => {
-    assert.equal(manifest.version, '0.6.0');
+    assert.equal(manifest.version, '0.7.0');
     assert.equal(manifest.settings.trash_mode, undefined);
     assert.equal(manifest.settings.trash_service_url, undefined);
     assert.equal(manifest.settings.trash_service_token, undefined);
@@ -1593,5 +1593,130 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
 
     document.dispatchEvent({ type: 'keydown', key: 'Escape' });
     assert.equal(document.body.querySelector('.sc-trash'), null);
+  });
+
+  it('原生回收站：自动探测 trash.list，跳过删前 /export 备份，并支持列表、恢复、单条删除与清空', async () => {
+    setupMockIndexedDb();
+    let fetchCount = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async () => {
+      fetchCount += 1;
+      return { ok: true, json: async () => ({ url: '/dl/should-not-run.zip' }) };
+    };
+    globalThis.sessionStorage = { getItem: () => 'tok-native' };
+    try {
+      let nativeRows = [
+        { session: 's-parent', title: '父会话讨论', deleted_at: '2026-12-20T12:00:00.000Z', bytes: 4096 },
+        { session: 's-child', preview: '子代理首句预览', parent: 's-parent', deleted_at: '2026-12-20T11:59:00.000Z', bytes: 1024 },
+        { session: 's-solo', title: '独立会话', deleted_at: '2026-12-20T10:00:00.000Z', bytes: 2048 },
+        { session: 's-last', title: '最后一条', deleted_at: '2026-12-20T09:00:00.000Z', bytes: 512 },
+      ];
+      const openedSessions = [];
+      const ctx = makeCtx({
+        sessions: {
+          open(id) {
+            openedSessions.push(id);
+          },
+        },
+        core: {
+          request: async (op, payload) => {
+            if (op === 'trash.list') return { sessions: nativeRows };
+            if (op === 'session.restore') {
+              const restored = payload.session === 's-parent' ? ['s-parent', 's-child'] : [payload.session];
+              nativeRows = nativeRows.filter((r) => !restored.includes(r.session));
+              return { session: payload.session, restored };
+            }
+            if (op === 'trash.purge') {
+              nativeRows = nativeRows.filter((r) => r.session !== payload.session);
+              return { removed: 1, sessions: [payload.session] };
+            }
+            if (op === 'trash.clear') {
+              const removed = nativeRows.length;
+              nativeRows = [];
+              return { removed, failed: [] };
+            }
+            return {};
+          },
+        },
+      });
+      const live = makeLive();
+
+      // 原生模式：删前备份应自动跳过，不发 /export 也不写 IndexedDB
+      await mod.backupBeforeDelete(ctx, live, ['s-skip']);
+      assert.equal(live.trashMode, 'native');
+      assert.equal(fetchCount, 0, '原生回收站模式下不应触发 /export 备份');
+      assert.equal((await mod.listBrowserTrash()).length, 0);
+
+      // 打开弹窗应展示「原生回收站」徽章与完整列表（含 preview 回退标题）
+      mod.openTrash(ctx, live);
+      await flush(20);
+      assert.equal(document.body.querySelector('.sc-trash-badge').textContent, '原生回收站');
+      const titles = [...document.body.querySelectorAll('.sc-trash-item-title')].map((el) => el.textContent);
+      assert.deepEqual(titles, ['父会话讨论', '子代理首句预览', '独立会话', '最后一条']);
+
+      // 恢复父会话时连同子会话一并从列表移除，并弹出「立即打开」
+      const restoreParentBtn = document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[0];
+      restoreParentBtn.click();
+      await flush(20);
+      assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 2);
+      assert.ok(document.body.querySelector('.sc-trash-status').querySelector('p').textContent.includes('原生回收站'));
+      const openBtn = document.body.querySelector('.sc-trash-alert-actions')?.querySelector('button');
+      assert.ok(openBtn);
+      openBtn.click();
+      assert.deepEqual(openedSessions, ['s-parent']);
+      assert.equal(document.body.querySelector('.sc-trash'), null);
+
+      // 重新打开：单条彻底删除 + 二次确认清空
+      mod.openTrash(ctx, live);
+      await flush(20);
+      assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 2);
+      document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[1].click();
+      await flush(20);
+      assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 1);
+
+      const clearBtn = document.body.querySelector('.sc-trash-head-actions').querySelectorAll('button')[1];
+      clearBtn.click();
+      await flush(10);
+      assert.equal(clearBtn.textContent, '确认清空？');
+      clearBtn.click();
+      await flush(20);
+      assert.equal(nativeRows.length, 0);
+      assert.equal(document.body.querySelector('.sc-trash-empty').textContent, '回收站是空的');
+
+      document.dispatchEvent({ type: 'keydown', key: 'Escape' });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('官方核心返回 unknown_method 时自动回退到浏览器 IndexedDB 回收站', async () => {
+    setupMockIndexedDb();
+    const zipBuf = new Uint8Array([80, 75, 3, 4]).buffer;
+    await mod.saveBrowserTrashItem(
+      { id: 'fallback-1', sessionId: 's-fb', title: '回退测试会话', deletedAt: 1700000005000, size: 512, turns: 2, zip: zipBuf },
+      20,
+    );
+    const ctx = makeCtx({
+      core: {
+        request: async (op) => {
+          if (op === 'trash.list') {
+            const err = new Error('unknown_method');
+            err.code = 'unknown_method';
+            throw err;
+          }
+          return {};
+        },
+      },
+    });
+    const live = makeLive();
+    mod.openTrash(ctx, live);
+    await flush(20);
+
+    assert.equal(live.trashMode, 'browser');
+    assert.equal(document.body.querySelector('.sc-trash-badge').textContent, '浏览器回收站');
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 1);
+    assert.equal(document.body.querySelector('.sc-trash-item-title').textContent, '回退测试会话');
+
+    document.dispatchEvent({ type: 'keydown', key: 'Escape' });
   });
 });

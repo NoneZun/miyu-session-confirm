@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
@@ -252,7 +252,8 @@
         "card_title": "回收站",
         "open_button": "打开回收站",
         "mode": {
-          "browser": "浏览器回收站"
+          "browser": "浏览器回收站",
+          "native": "原生回收站"
         },
         "search_placeholder": "搜索已删会话标题…",
         "search_empty": "没有匹配的已删会话",
@@ -268,6 +269,7 @@
         "purging": "删除中…",
         "meta_turns": "{turns} 轮",
         "restore_ok_browser": "已恢复「{title}」，可在会话列表中查看。",
+        "restore_ok_native": "已从原生回收站恢复「{title}」，可在会话列表中查看。",
         "restore_failed": "恢复失败：{why}",
         "purge_failed": "彻底删除失败：{why}",
         "clear_failed": "清空失败：{why}",
@@ -424,7 +426,8 @@
         "card_title": "Trash",
         "open_button": "Open Trash",
         "mode": {
-          "browser": "Browser trash"
+          "browser": "Browser trash",
+          "native": "Native trash"
         },
         "search_placeholder": "Search deleted sessions…",
         "search_empty": "No matching sessions",
@@ -440,6 +443,7 @@
         "purging": "Deleting…",
         "meta_turns": "{turns} turns",
         "restore_ok_browser": "Restored “{title}”. You can view it in the session list.",
+        "restore_ok_native": "Restored “{title}” from native trash. You can view it in the session list.",
         "restore_failed": "Restore failed: {why}",
         "purge_failed": "Permanent delete failed: {why}",
         "clear_failed": "Clear failed: {why}",
@@ -596,7 +600,8 @@
         "card_title": "ゴミ箱",
         "open_button": "ゴミ箱を開く",
         "mode": {
-          "browser": "ブラウザゴミ箱"
+          "browser": "ブラウザゴミ箱",
+          "native": "ネイティブゴミ箱"
         },
         "search_placeholder": "削除済みの会話を検索…",
         "search_empty": "一致する会話がありません",
@@ -612,6 +617,7 @@
         "purging": "削除中…",
         "meta_turns": "{turns} ターン",
         "restore_ok_browser": "「{title}」を復元しました。会話一覧で確認できます。",
+        "restore_ok_native": "ネイティブゴミ箱から「{title}」を復元しました。会話一覧で確認できます。",
         "restore_failed": "復元に失敗しました：{why}",
         "purge_failed": "完全削除に失敗しました：{why}",
         "clear_failed": "空にできませんでした：{why}",
