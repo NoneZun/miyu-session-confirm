@@ -1335,7 +1335,7 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
   });
 
   it('manifest.json 已移除 service 模式设置，并保留合规的回收站与超时设置项', () => {
-    assert.equal(manifest.version, '0.7.1');
+    assert.equal(manifest.version, '0.7.2');
     assert.equal(manifest.settings.trash_mode, undefined);
     assert.equal(manifest.settings.trash_service_url, undefined);
     assert.equal(manifest.settings.trash_service_token, undefined);

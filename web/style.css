@@ -706,10 +706,10 @@
   flex-direction: column;
   gap: calc(10px * var(--space, 1));
   box-sizing: border-box;
-  width: min(560px, 100%);
+  width: min(520px, 100%);
   min-width: 0;
-  max-height: min(82vh, calc(100vh - 40px));
-  max-height: min(85dvh, calc(100dvh - 32px));
+  max-height: min(560px, calc(100vh - 64px));
+  max-height: min(560px, calc(100dvh - 64px));
   overflow: hidden;
   padding: calc(18px * var(--space, 1));
   border: 1px solid var(--line, transparent);
