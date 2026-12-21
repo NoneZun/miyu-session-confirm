@@ -702,14 +702,15 @@
 }
 
 .sc-trash-card {
-  display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   gap: calc(10px * var(--space, 1));
   box-sizing: border-box;
   width: min(560px, 100%);
   min-width: 0;
   max-height: min(82vh, calc(100vh - 40px));
   max-height: min(85dvh, calc(100dvh - 32px));
+  overflow: hidden;
   padding: calc(18px * var(--space, 1));
   border: 1px solid var(--line, transparent);
   border-radius: var(--r-14, 14px);
@@ -721,6 +722,7 @@
 
 .sc-trash-head {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
@@ -765,6 +767,7 @@
 }
 
 .sc-trash-search-wrap {
+  flex: none;
   min-width: 0;
 }
 
@@ -774,6 +777,7 @@
 }
 
 .sc-trash-status {
+  flex: none;
   min-width: 0;
 }
 
@@ -810,9 +814,11 @@
 }
 
 .sc-trash-body {
-  min-height: 120px;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .sc-trash-list {
@@ -876,6 +882,7 @@
 
 .sc-trash-foot {
   display: flex;
+  flex: none;
   justify-content: flex-end;
 }
 

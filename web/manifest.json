@@ -1,6 +1,6 @@
 {
   "id": "session-confirm",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "kind": "optional",
   "name": {
     "en": "Confirm and recap before deleting a session",
