@@ -1335,7 +1335,7 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
   });
 
   it('manifest.json 已移除 service 模式设置，并保留合规的回收站与超时设置项', () => {
-    assert.equal(manifest.version, '0.8.0');
+    assert.equal(manifest.version, '0.8.1');
     assert.equal(manifest.settings.trash_mode, undefined);
     assert.equal(manifest.settings.trash_service_url, undefined);
     assert.equal(manifest.settings.trash_service_token, undefined);
@@ -1573,6 +1573,11 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
 
     // 彻底删除第一条（Beta）
     const purgeBtn = document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[1];
+    assert.equal(purgeBtn.textContent, '彻底删除');
+    purgeBtn.click();
+    await flush(10);
+    assert.equal(purgeBtn.textContent, '确认删除？');
+    assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 2, '首次点击彻底删除不应直接删除');
     purgeBtn.click();
     await flush(20);
     assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 1);
@@ -1654,6 +1659,9 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
       mod.openTrash(ctx, live);
       await flush(20);
       assert.equal(document.body.querySelector('.sc-trash-badge').textContent, '原生回收站');
+      const keepHint = document.body.querySelector('.sc-trash-keep');
+      assert.equal(keepHint.hidden, false);
+      assert.equal(keepHint.textContent, '已删会话保留 7 天，到期由核心自动清理');
       const titles = [...document.body.querySelectorAll('.sc-trash-item-title')].map((el) => el.textContent);
       assert.deepEqual(titles, ['父会话讨论', '无标题首句预览', '独立会话', '最后一条']);
       const firstMeta = document.body.querySelectorAll('.sc-trash-item-meta')[0].textContent;
@@ -1676,7 +1684,12 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
       mod.openTrash(ctx, live);
       await flush(20);
       assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 3);
-      document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[1].click();
+      const nativePurgeBtn = document.body.querySelectorAll('.sc-trash-item')[0].querySelectorAll('button')[1];
+      nativePurgeBtn.click();
+      await flush(10);
+      assert.equal(nativePurgeBtn.textContent, '确认删除？');
+      assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 3);
+      nativePurgeBtn.click();
       await flush(20);
       assert.equal(document.body.querySelectorAll('.sc-trash-item').length, 2);
 

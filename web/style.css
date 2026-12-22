@@ -883,7 +883,24 @@
 .sc-trash-foot {
   display: flex;
   flex: none;
-  justify-content: flex-end;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8px * var(--space, 1));
+}
+
+.sc-trash-keep {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: calc(12px * var(--text-scale, 1));
+}
+
+.sc-trash-keep[hidden] {
+  display: none;
+}
+
+.sc-trash-foot > .sc-btn {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 @media (prefers-reduced-motion: reduce) {

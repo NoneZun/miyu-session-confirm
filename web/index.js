@@ -4195,10 +4195,17 @@ function normalizeNativeTrashItem(ctx, row) {
 /** 原生回收站存储适配层（直连核心 `trash.list` / `trash.restore` / `trash.purge` / `trash.clear`）。 */
 const nativeTrashStore = {
   /** @param {any} ctx */
-  async list(ctx) {
+  async listWithMeta(ctx) {
     const res = await callCore(ctx, 'trash.list', {}, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
     if (!res || !Array.isArray(res.sessions)) throw new Error('native_trash_unsupported');
-    return res.sessions.map((/** @type {any} */ row) => normalizeNativeTrashItem(ctx, row)).filter((/** @type {any} */ x) => x.id);
+    const items = res.sessions.map((/** @type {any} */ row) => normalizeNativeTrashItem(ctx, row)).filter((/** @type {any} */ x) => x.id);
+    const keepDays = Number(res.keep_days) > 0 ? Math.floor(Number(res.keep_days)) : 0;
+    return { items, keepDays };
+  },
+  /** @param {any} ctx */
+  async list(ctx) {
+    const { items } = await nativeTrashStore.listWithMeta(ctx);
+    return items;
   },
   /** @param {any} ctx @param {string} id */
   async restore(ctx, id) {
@@ -4273,6 +4280,7 @@ async function probeNativeTrash(ctx, live, force = false) {
           live._probedNativeItems = res.sessions
             .map((/** @type {any} */ row) => normalizeNativeTrashItem(ctx, row))
             .filter((/** @type {any} */ x) => x.id);
+          live._probedNativeKeepDays = Number(res.keep_days) > 0 ? Math.floor(Number(res.keep_days)) : 0;
         }
         if (!live?.closed) syncSideCardIdle(ctx, live);
         return /** @type {'native'} */ ('native');
@@ -4376,12 +4384,18 @@ function openTrash(ctx, live) {
   /** @type {any[]} */
   let items = [];
   let activeMode = /** @type {'native'|'browser'} */ (live?.trashMode === 'native' ? 'native' : 'browser');
+  let nativeKeepDays = Number(live?._probedNativeKeepDays) > 0 ? Number(live._probedNativeKeepDays) : 0;
   let searchQuery = '';
   let loading = false;
   let busy = false;
   let confirmingClear = false;
   /** @type {ReturnType<typeof setTimeout>|null} */
   let clearConfirmTimer = null;
+  let confirmingPurgeId = '';
+  /** @type {HTMLButtonElement|null} */
+  let confirmingPurgeBtn = null;
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let purgeConfirmTimer = null;
 
   const back = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const layer = document.createElement('div');
@@ -4439,11 +4453,14 @@ function openTrash(ctx, live) {
 
   const foot = document.createElement('div');
   foot.className = 'sc-trash-foot';
+  const keepEl = document.createElement('span');
+  keepEl.className = 'sc-note sc-trash-keep';
+  keepEl.hidden = true;
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'sc-btn';
   closeBtn.textContent = ctx.text('button.close');
-  foot.append(closeBtn);
+  foot.append(keepEl, closeBtn);
 
   card.append(head, searchWrap, statusBox, body, foot);
   layer.append(card);
@@ -4461,6 +4478,19 @@ function openTrash(ctx, live) {
     confirmingClear = false;
     clearBtn.textContent = ctx.text('trash.clear');
     clearBtn.classList.remove('is-confirming');
+  };
+
+  const resetPurgeConfirm = () => {
+    if (purgeConfirmTimer !== null) {
+      clearTimeout(purgeConfirmTimer);
+      purgeConfirmTimer = null;
+    }
+    confirmingPurgeId = '';
+    if (confirmingPurgeBtn) {
+      confirmingPurgeBtn.textContent = ctx.text('trash.purge');
+      confirmingPurgeBtn.classList.remove('is-confirming');
+      confirmingPurgeBtn = null;
+    }
   };
 
   const clearStatus = () => {
@@ -4501,9 +4531,17 @@ function openTrash(ctx, live) {
     refreshBtn.disabled = loading || busy;
     searchInput.disabled = loading || busy;
     if (!items.length && confirmingClear) resetClearConfirm();
+    if (activeMode === 'native' && nativeKeepDays > 0) {
+      keepEl.textContent = ctx.text('trash.keep_days_hint', { days: nativeKeepDays });
+      keepEl.hidden = false;
+    } else {
+      keepEl.textContent = '';
+      keepEl.hidden = true;
+    }
   };
 
   const renderList = () => {
+    resetPurgeConfirm();
     clearChildren(body);
     syncHeader();
     if (loading) {
@@ -4579,6 +4617,7 @@ function openTrash(ctx, live) {
   const loadList = async (keepStatus = false, reprobe = false) => {
     if (closed || live.closed) return;
     resetClearConfirm();
+    resetPurgeConfirm();
     loading = true;
     if (!keepStatus) clearStatus();
     renderList();
@@ -4588,9 +4627,12 @@ function openTrash(ctx, live) {
       if (activeMode === 'native') {
         if (probedFresh && Array.isArray(live?._probedNativeItems)) {
           items = live._probedNativeItems;
+          nativeKeepDays = Number(live._probedNativeKeepDays) > 0 ? Number(live._probedNativeKeepDays) : nativeKeepDays;
           live._probedNativeItems = null;
         } else {
-          items = await nativeTrashStore.list(ctx);
+          const listed = await nativeTrashStore.listWithMeta(ctx);
+          items = listed.items;
+          if (listed.keepDays > 0) nativeKeepDays = listed.keepDays;
         }
       } else if (!browserTrashStore.isAvailable()) {
         items = [];
@@ -4613,6 +4655,7 @@ function openTrash(ctx, live) {
   const handleRestore = async (item, restoreBtn, purgeBtn) => {
     if (closed || live.closed || busy) return;
     resetClearConfirm();
+    resetPurgeConfirm();
     busy = true;
     restoreBtn.disabled = true;
     purgeBtn.disabled = true;
@@ -4648,6 +4691,18 @@ function openTrash(ctx, live) {
   const handlePurge = async (item, restoreBtn, purgeBtn) => {
     if (closed || live.closed || busy) return;
     resetClearConfirm();
+    if (confirmingPurgeId !== item.id) {
+      resetPurgeConfirm();
+      confirmingPurgeId = item.id;
+      confirmingPurgeBtn = purgeBtn;
+      purgeBtn.textContent = ctx.text('trash.purge_confirm');
+      purgeBtn.classList.add('is-confirming');
+      purgeConfirmTimer = setTimeout(() => {
+        if (!closed && !live.closed) resetPurgeConfirm();
+      }, TRASH_CLEAR_CONFIRM_MS);
+      return;
+    }
+    resetPurgeConfirm();
     busy = true;
     restoreBtn.disabled = true;
     purgeBtn.disabled = true;
@@ -4674,6 +4729,7 @@ function openTrash(ctx, live) {
 
   const handleClear = async () => {
     if (closed || live.closed || busy || !items.length) return;
+    resetPurgeConfirm();
     if (!confirmingClear) {
       confirmingClear = true;
       clearBtn.textContent = ctx.text('trash.clear_confirm');
@@ -4720,6 +4776,7 @@ function openTrash(ctx, live) {
     if (closed) return;
     closed = true;
     resetClearConfirm();
+    resetPurgeConfirm();
     live.dialogs.delete(shut);
     document.removeEventListener('keydown', onKey, true);
     const at = modalStack.indexOf(entry);
