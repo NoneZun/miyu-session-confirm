@@ -15,6 +15,17 @@ const STYLE_PATH = path.join(WEB_DIR, 'style.css');
 const manifestRaw = fs.readFileSync(MANIFEST_PATH, 'utf8');
 const manifest = JSON.parse(manifestRaw);
 const indexSource = fs.readFileSync(INDEX_PATH, 'utf8');
+const webLibDir = path.join(WEB_DIR, 'lib');
+const allWebJsSource = [
+  indexSource,
+  ...(fs.existsSync(webLibDir)
+    ? fs
+        .readdirSync(webLibDir)
+        .filter((f) => f.endsWith('.js'))
+        .sort()
+        .map((f) => fs.readFileSync(path.join(webLibDir, f), 'utf8'))
+    : []),
+].join('\n');
 const styleSource = fs.readFileSync(STYLE_PATH, 'utf8');
 
 class MockClassList {
@@ -407,6 +418,9 @@ registerHooks({
     if (specifier === WHITEBOX_URL) {
       return { url: WHITEBOX_URL, shortCircuit: true };
     }
+    if (context.parentURL === WHITEBOX_URL && specifier.startsWith('./lib/')) {
+      return { url: pathToFileURL(path.join(WEB_DIR, specifier)).href, shortCircuit: true };
+    }
     return nextResolve(specifier, context);
   },
   load(url, context, nextLoad) {
@@ -441,7 +455,23 @@ registerHooks({
     if (url === WHITEBOX_URL) {
       return {
         format: 'module',
-        source: `${indexSource}\nexport { urlOf, wrapEntries, openAsk, openView, openTrash, archive, backupBeforeDelete, probeNativeTrash, nativeTrashStore, saveBrowserTrashItem, listBrowserTrash, restoreBrowserTrashItem, clearBrowserTrash, ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer, inertOthers, modalStack, SUCCESS_HIDE_MS };`,
+        source: `${indexSource}
+export { urlOf, wrapEntries };
+export { SUCCESS_HIDE_MS } from './lib/constants.js';
+export { inertOthers, modalStack } from './lib/state.js';
+export { archive } from './lib/recap.js';
+export {
+  backupBeforeDelete,
+  probeNativeTrash,
+  nativeTrashStore,
+  saveBrowserTrashItem,
+  listBrowserTrash,
+  restoreBrowserTrashItem,
+  clearBrowserTrash,
+} from './lib/trash-store.js';
+export { openAsk, openView } from './lib/dialogs.js';
+export { ensureStrip, paintStrip, paintBusy, runTask, enqueue, setHideTimer } from './lib/queue.js';
+export { openTrash } from './lib/trash-ui.js';`,
         shortCircuit: true,
       };
     }
@@ -592,13 +622,13 @@ describe('a. Manifest 与多语言完整性', () => {
 
   it('web/index.js 中静态引用的 ctx.text(...) key 全部存在于 manifest.text', () => {
     const zh = flattenKeys(manifest.text.zh);
-    const matches = [...indexSource.matchAll(/ctx\.text\(\s*['"]([a-zA-Z0-9_.]+)['"]/g)];
+    const matches = [...allWebJsSource.matchAll(/ctx\.text\(\s*['"]([a-zA-Z0-9_.]+)['"]/g)];
     assert.ok(matches.length > 10, '应能提取到静态 ctx.text 调用');
     const missing = [];
     for (const m of matches) {
       if (!zh.has(m[1])) missing.push(m[1]);
     }
-    assert.deepEqual(missing, [], `web/index.js 引用了未定义的 i18n key: ${missing.join(', ')}`);
+    assert.deepEqual(missing, [], `web/*.js 引用了未定义的 i18n key: ${missing.join(', ')}`);
   });
 });
 
@@ -1335,7 +1365,7 @@ describe('f. 会话回收站（纯浏览器 IndexedDB、搜索、快捷打开与
   });
 
   it('manifest.json 已移除 service 模式设置，并保留合规的回收站与超时设置项', () => {
-    assert.equal(manifest.version, '0.8.1');
+    assert.equal(manifest.version, '0.8.2');
     assert.equal(manifest.settings.trash_mode, undefined);
     assert.equal(manifest.settings.trash_service_url, undefined);
     assert.equal(manifest.settings.trash_service_token, undefined);
