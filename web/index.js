@@ -4188,10 +4188,11 @@ function normalizeNativeTrashItem(ctx, row) {
     size: Number(row?.bytes) || 0,
     turns: 0,
     parent: row?.parent ? String(row.parent) : '',
+    children: Math.max(0, Number(row?.children) || 0),
   };
 }
 
-/** 原生回收站存储适配层（直连核心 `trash.list` / `session.restore` / `trash.purge` / `trash.clear`）。 */
+/** 原生回收站存储适配层（直连核心 `trash.list` / `trash.restore` / `trash.purge` / `trash.clear`）。 */
 const nativeTrashStore = {
   /** @param {any} ctx */
   async list(ctx) {
@@ -4201,8 +4202,23 @@ const nativeTrashStore = {
   },
   /** @param {any} ctx @param {string} id */
   async restore(ctx, id) {
-    const res = await callCore(ctx, 'session.restore', { session: id }, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
-    const restoredIds = Array.isArray(res?.restored) && res.restored.length ? res.restored.map(String) : [id];
+    let res;
+    try {
+      res = await callCore(ctx, 'trash.restore', { session: id }, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+    } catch (err) {
+      const code = String(err?.code ?? '');
+      if (code === 'unknown_method' || /unknown_method/i.test(why(err))) {
+        res = await callCore(ctx, 'session.restore', { session: id }, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+      } else {
+        throw err;
+      }
+    }
+    const rawIds = Array.isArray(res?.sessions)
+      ? res.sessions
+      : Array.isArray(res?.restored)
+        ? res.restored
+        : [];
+    const restoredIds = rawIds.length ? rawIds.map(String) : [id];
     return {
       restoredSessionId: String(res?.session || restoredIds[0] || id).trim(),
       restoredIds,
@@ -4217,9 +4233,20 @@ const nativeTrashStore = {
   /** @param {any} ctx */
   async clear(ctx) {
     const res = await callCore(ctx, 'trash.clear', {}, rpcTimeoutMs(ctx, LIST_TIMEOUT_MS));
+    const rawFailed = res?.failed;
+    const failedCount =
+      typeof rawFailed === 'number'
+        ? Math.max(0, rawFailed)
+        : Array.isArray(rawFailed)
+          ? rawFailed.length
+          : 0;
+    const failedDetail = Array.isArray(rawFailed)
+      ? rawFailed.map((/** @type {any} */ f) => `${f.session}: ${f.error}`).join('; ')
+      : '';
     return {
       removed: Number(res?.removed) || 0,
-      failed: Array.isArray(res?.failed) ? res.failed : [],
+      failedCount,
+      failedDetail,
     };
   },
 };
@@ -4522,6 +4549,7 @@ function openTrash(ctx, live) {
       const sizeStr = formatBytes(item.size);
       if (sizeStr) metaParts.push(sizeStr);
       if (item.turns > 0) metaParts.push(ctx.text('trash.meta_turns', { turns: item.turns }));
+      if (item.children > 0) metaParts.push(ctx.text('trash.meta_children', { count: item.children }));
       const meta = document.createElement('span');
       meta.className = 'sc-trash-item-meta';
       meta.textContent = metaParts.join(' · ');
@@ -4661,10 +4689,10 @@ function openTrash(ctx, live) {
     try {
       if (activeMode === 'native') {
         const res = await nativeTrashStore.clear(ctx);
-        if (res.failed.length > 0) {
+        if (res.failedCount > 0) {
           items = await nativeTrashStore.list(ctx);
-          const reason = res.failed.map((/** @type {any} */ f) => `${f.session}: ${f.error}`).join('; ');
-          showStatus(ctx.text('trash.clear_failed', { why: reason || ctx.text('trash.unknown_error') }), true);
+          const reason = res.failedDetail || ctx.text('trash.clear_partial', { count: res.failedCount });
+          showStatus(ctx.text('trash.clear_failed', { why: reason }), true);
         } else {
           items = [];
           clearStatus();
